@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.gmi.grokbot.data.AppSettings
 import com.gmi.grokbot.data.BackendHealth
 import com.gmi.grokbot.data.ChatMode
+import com.gmi.grokbot.data.ComposioToolkitStatus
 import com.gmi.grokbot.data.Conversation
 import com.gmi.grokbot.data.DEFAULT_MODELS
 import com.gmi.grokbot.data.GrokBoxApiClient
@@ -29,6 +30,10 @@ data class ChatUiState(
     val mode: ChatMode = ChatMode.FAST,
     val enableWebSearch: Boolean = true,
     val enableSandbox: Boolean = false,
+    val autoPauseSandbox: Boolean = true,
+    val enableComposio: Boolean = false,
+    val composioToolkits: List<ComposioToolkitStatus> = emptyList(),
+    val composioStatusMessage: String? = null,
     val isStreaming: Boolean = false,
     val settings: AppSettings = AppSettings(),
     val health: BackendHealth? = null,
@@ -95,6 +100,53 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleSandbox() {
         _uiState.update { it.copy(enableSandbox = !it.enableSandbox) }
+    }
+
+    fun toggleAutoPauseSandbox() {
+        _uiState.update { it.copy(autoPauseSandbox = !it.autoPauseSandbox) }
+    }
+
+    fun toggleComposio() {
+        _uiState.update { it.copy(enableComposio = !it.enableComposio) }
+    }
+
+    fun refreshComposioToolkits() {
+        val currentSettings = _uiState.value.settings
+        viewModelScope.launch {
+            val res = api.fetchComposioToolkits(currentSettings)
+            _uiState.update { state ->
+                state.copy(
+                    composioToolkits = res.getOrDefault(state.composioToolkits),
+                    composioStatusMessage = res.exceptionOrNull()?.message,
+                )
+            }
+        }
+    }
+
+    fun requestComposioConnectLink(toolkit: String, onUrlReady: (String) -> Unit) {
+        val currentSettings = _uiState.value.settings
+        viewModelScope.launch {
+            _uiState.update { it.copy(composioStatusMessage = "Creating connect link for $toolkit...") }
+            val res = api.authorizeComposioToolkit(currentSettings, toolkit)
+            res.onSuccess { auth ->
+                _uiState.update { it.copy(composioStatusMessage = null) }
+                if (auth.redirectUrl.isNotBlank()) onUrlReady(auth.redirectUrl)
+            }.onFailure { err ->
+                _uiState.update { it.copy(composioStatusMessage = err.message ?: "Connect failed") }
+            }
+        }
+    }
+
+    fun stopAndDeleteActiveSandbox() {
+        val conv = _uiState.value.activeConversation
+        val sbxId = conv.sandboxId ?: return
+        val settings = _uiState.value.settings
+        viewModelScope.launch {
+            val res = api.deleteSandbox(settings, sbxId)
+            if (res.isSuccess) {
+                updateConversation(conv.id) { it.copy(sandboxId = null, sandboxPaused = false) }
+            }
+        }
     }
 
     fun newConversation() {
@@ -204,6 +256,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 mode = state.mode,
                 enableWebSearch = state.enableWebSearch,
                 enableSandbox = state.enableSandbox,
+                autoPauseSandbox = state.autoPauseSandbox,
+                enableComposio = state.enableComposio,
                 conversationId = conv.id,
                 sandboxId = conv.sandboxId,
             ).collect { event ->
@@ -236,6 +290,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                     }
+                    is StreamEvent.Composio -> patchAssistant(conv.id, assistantMsg.id) {
+                        it.copy(composioRuns = it.composioRuns + event.run, activeToolLabel = null)
+                    }
                     is StreamEvent.Image -> patchAssistant(conv.id, assistantMsg.id) {
                         it.copy(imageUrls = (it.imageUrls + event.urls).distinct(), activeToolLabel = null)
                     }
@@ -255,7 +312,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             it.copy(isStreaming = false, activeToolLabel = null)
                         }
                         if (!event.sandboxId.isNullOrBlank()) {
-                            updateConversation(conv.id) { it.copy(sandboxId = event.sandboxId) }
+                            updateConversation(conv.id) {
+                                it.copy(
+                                    sandboxId = event.sandboxId,
+                                    sandboxPaused = if (event.sandboxPaused) true else it.sandboxPaused,
+                                )
+                            }
                         }
                         _uiState.update { it.copy(isStreaming = false) }
                     }

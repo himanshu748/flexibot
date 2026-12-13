@@ -6,15 +6,16 @@ import httpx
 from app.config import settings
 from app.models import ChatRequest, RuntimeKeys
 from app.services.agentbox_client import AgentboxService
+from app.services.composio_client import ComposioService
 from app.services.firecrawl_client import FirecrawlClient
 from app.services.gmi_image_client import GmiImageClient
 
 
 SYSTEM_PROMPT = (
     "You are GrokBox, a fast, direct, witty AI assistant powered by GMI Cloud, "
-    "Firecrawl web search, and GMI Agentbox cloud sandboxes. "
+    "Firecrawl web search, GMI Agentbox cloud sandboxes, and Composio app integrations. "
     "Be concise, factual, and cite sources with [Title](URL) when web search results are used. "
-    "When code execution or live verification is requested and agentbox_run is available, run it."
+    "When code execution or app actions (Gmail, GitHub, Slack, Calendar, Notion, X) are requested and enabled, use the available tools."
 )
 
 
@@ -93,10 +94,12 @@ class GmiChatOrchestrator:
         firecrawl: FirecrawlClient | None = None,
         agentbox: AgentboxService | None = None,
         image_client: GmiImageClient | None = None,
+        composio: ComposioService | None = None,
     ) -> None:
         self.firecrawl = firecrawl or FirecrawlClient()
         self.agentbox = agentbox or AgentboxService()
         self.image_client = image_client or GmiImageClient()
+        self.composio = composio or ComposioService()
 
     def _resolve_model(self, req: ChatRequest) -> str:
         if req.model and req.model.strip():
@@ -189,7 +192,25 @@ class GmiChatOrchestrator:
             enable_web_search=req.enable_web_search or req.mode == "deepsearch",
             enable_sandbox=req.enable_sandbox,
         )
+        composio_session_id = ""
+        composio_tool_names: set[str] = set()
+        if req.enable_composio:
+            try:
+                composio_session_id, composio_tools = await self.composio.create_session_and_tools(
+                    user_id=req.composio_user_id,
+                    toolkits=req.composio_toolkits or None,
+                    api_key=keys.composio_api_key,
+                )
+                for t in composio_tools:
+                    fn_info = t.get("function") if isinstance(t, dict) else None
+                    if isinstance(fn_info, dict) and fn_info.get("name"):
+                        composio_tool_names.add(str(fn_info["name"]))
+                tools.extend(composio_tools)
+            except Exception as exc:
+                yield sse_event("status", {"message": f"Composio unavailable: {exc}"})
+
         current_sandbox_id = req.sandbox_id
+        sandbox_used_this_turn = False
 
         for _round in range(3):
             tool_calls_acc: dict[int, dict[str, Any]] = {}
@@ -225,7 +246,17 @@ class GmiChatOrchestrator:
                 return
 
             if not tool_calls_acc:
-                yield sse_event("done", {"model": model, "sandbox_id": current_sandbox_id})
+                sandbox_paused = False
+                if sandbox_used_this_turn and req.auto_pause_sandbox and current_sandbox_id:
+                    try:
+                        await self.agentbox.pause(current_sandbox_id, api_key=keys.agentbox_api_key or gmi_key)
+                        sandbox_paused = True
+                    except Exception:
+                        pass
+                yield sse_event(
+                    "done",
+                    {"model": model, "sandbox_id": current_sandbox_id, "sandbox_paused": sandbox_paused},
+                )
                 return
 
             ordered_calls = [tool_calls_acc[i] for i in sorted(tool_calls_acc.keys())]
@@ -276,6 +307,7 @@ class GmiChatOrchestrator:
                             api_key=keys.agentbox_api_key or gmi_key,
                         )
                         current_sandbox_id = exec_res.sandbox_id or current_sandbox_id
+                        sandbox_used_this_turn = True
                         yield sse_event("sandbox", exec_res.model_dump())
                         tool_output = exec_res.model_dump_json()
                     except Exception as exc:
@@ -292,6 +324,32 @@ class GmiChatOrchestrator:
                         tool_output = json.dumps({"urls": img.urls, "status": img.status})
                     except Exception as exc:
                         tool_output = json.dumps({"error": str(exc)})
+                elif fn_name in composio_tool_names or fn_name.startswith("COMPOSIO_"):
+                    yield sse_event("tool_start", {"tool": fn_name, "label": f"Composio: {fn_name}"})
+                    try:
+                        c_res = await self.composio.execute_tool(
+                            session_id=composio_session_id,
+                            tool_slug=fn_name,
+                            arguments=args,
+                            user_id=req.composio_user_id,
+                            api_key=keys.composio_api_key,
+                        )
+                        output_str = json.dumps(c_res, ensure_ascii=False)
+                        yield sse_event(
+                            "composio",
+                            {
+                                "tool": fn_name,
+                                "status": str(c_res.get("result_type") or "completed"),
+                                "output": output_str[:1200],
+                            },
+                        )
+                        tool_output = output_str
+                    except Exception as exc:
+                        yield sse_event(
+                            "composio",
+                            {"tool": fn_name, "status": "error", "output": str(exc)},
+                        )
+                        tool_output = json.dumps({"error": str(exc)})
                 else:
                     tool_output = json.dumps({"error": f"Unknown tool: {fn_name}"})
 
@@ -304,7 +362,14 @@ class GmiChatOrchestrator:
                     }
                 )
 
-        yield sse_event("done", {"model": model, "sandbox_id": current_sandbox_id})
+        sandbox_paused = False
+        if sandbox_used_this_turn and req.auto_pause_sandbox and current_sandbox_id:
+            try:
+                await self.agentbox.pause(current_sandbox_id, api_key=keys.agentbox_api_key or gmi_key)
+                sandbox_paused = True
+            except Exception:
+                pass
+        yield sse_event("done", {"model": model, "sandbox_id": current_sandbox_id, "sandbox_paused": sandbox_paused})
 
     async def _stream_completion(
         self,

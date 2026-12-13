@@ -28,5 +28,19 @@ class SseParserTest {
 
         val delta = GrokBoxApiClient.parseSseEvent("delta", """{"text":"Hello"}""")
         assertEquals(StreamEvent.Delta("Hello"), delta)
+
+        val composio = GrokBoxApiClient.parseSseEvent(
+            "composio",
+            """{"tool":"GMAIL_FETCH_EMAILS","status":"completed","output":"{}"}"""
+        )
+        assertTrue(composio is StreamEvent.Composio)
+        assertEquals("GMAIL_FETCH_EMAILS", (composio as StreamEvent.Composio).run.tool)
+
+        val done = GrokBoxApiClient.parseSseEvent(
+            "done",
+            """{"model":"deepseek-ai/DeepSeek-V4-Pro","sandbox_id":"sbx_42","sandbox_paused":true}"""
+        )
+        assertTrue(done is StreamEvent.Done)
+        assertTrue((done as StreamEvent.Done).sandboxPaused)
     }
 }

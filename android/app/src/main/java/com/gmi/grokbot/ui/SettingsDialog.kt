@@ -6,13 +6,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -34,9 +35,11 @@ import com.gmi.grokbot.ui.theme.TextSecondary
 @Composable
 fun SettingsDialog(
     currentSettings: AppSettings,
+    autoPauseSandbox: Boolean,
     health: BackendHealth?,
     healthError: String?,
     checkingHealth: Boolean,
+    onToggleAutoPause: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (AppSettings) -> Unit,
     onTestConnection: () -> Unit,
@@ -46,6 +49,8 @@ fun SettingsDialog(
     var agentboxKey by remember(currentSettings) { mutableStateOf(currentSettings.agentboxApiKey) }
     var agentSlug by remember(currentSettings) { mutableStateOf(currentSettings.agentboxAgentSlug) }
     var firecrawlKey by remember(currentSettings) { mutableStateOf(currentSettings.firecrawlApiKey) }
+    var composioKey by remember(currentSettings) { mutableStateOf(currentSettings.composioApiKey) }
+    var composioUserId by remember(currentSettings) { mutableStateOf(currentSettings.composioUserId) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -61,8 +66,9 @@ fun SettingsDialog(
                     checkingHealth -> "Checking backend..."
                     health != null -> buildString {
                         append("Backend OK")
-                        append(" • GMI: ${if (health.gmiConfigured) "server key" else "BYOK"}")
-                        append(" • Firecrawl: ${if (health.firecrawlConfigured) "key" else "free tier"}")
+                        append(" • GMI: ${if (health.gmiConfigured) "server" else "BYOK"}")
+                        append(" • Firecrawl: ${if (health.firecrawlConfigured) "key" else "free"}")
+                        append(" • Composio: ${if (health.composioConfigured) "server" else "BYOK"}")
                     }
                     healthError != null -> "Offline: $healthError"
                     else -> "Not checked"
@@ -82,8 +88,20 @@ fun SettingsDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-pause Agentbox VM", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("Pause VM after each turn to avoid idle billing", fontSize = 11.sp, color = TextSecondary)
+                    }
+                    Switch(checked = autoPauseSandbox, onCheckedChange = { onToggleAutoPause() })
+                }
+
                 Text(
-                    text = "Optional BYOK overrides (leave blank if configured on backend):",
+                    text = "Optional BYOK overrides (leave blank if set in backend/.env):",
                     fontSize = 12.sp,
                     color = TextSecondary,
                 )
@@ -124,6 +142,24 @@ fun SettingsDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                OutlinedTextField(
+                    value = composioKey,
+                    onValueChange = { composioKey = it },
+                    label = { Text("Composio API Key (optional)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = composioUserId,
+                    onValueChange = { composioUserId = it },
+                    label = { Text("Composio User ID") },
+                    placeholder = { Text("grokbox-default") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onTestConnection) {
@@ -142,6 +178,8 @@ fun SettingsDialog(
                             agentboxApiKey = agentboxKey.trim(),
                             agentboxAgentSlug = agentSlug.trim(),
                             firecrawlApiKey = firecrawlKey.trim(),
+                            composioApiKey = composioKey.trim(),
+                            composioUserId = composioUserId.trim().ifEmpty { "grokbox-default" },
                         )
                     )
                     onDismiss()

@@ -131,3 +131,67 @@ def test_imagine_mode_streams_image() -> None:
     assert "event: image" in resp.text
     assert "https://example.com/fox.png" in resp.text
     assert "event: done" in resp.text
+
+
+def test_composio_toolkits_and_chat_tool_execution() -> None:
+    toolkits_resp = client.get("/v1/composio/toolkits")
+    assert toolkits_resp.status_code == 200
+    slugs = {t["slug"] for t in toolkits_resp.json()}
+    assert {"gmail", "github", "slack", "twitter"}.issubset(slugs)
+
+    round_counter = {"n": 0}
+
+    async def fake_stream(
+        *,
+        gmi_key: str,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+    ) -> AsyncIterator[tuple[str, Any]]:
+        round_counter["n"] += 1
+        if round_counter["n"] == 1:
+            yield (
+                "tool_call_chunk",
+                {
+                    "index": 0,
+                    "id": "call_comp_1",
+                    "function": {"name": "GMAIL_FETCH_EMAILS", "arguments": '{"max_results":1}'},
+                },
+            )
+        else:
+            yield ("delta", "You have 1 unread email.")
+
+    fake_tools = [
+        {
+            "type": "function",
+            "function": {"name": "GMAIL_FETCH_EMAILS", "description": "Fetch emails", "parameters": {"type": "object"}},
+        }
+    ]
+    with (
+        patch.object(orchestrator, "_stream_completion", side_effect=fake_stream),
+        patch.object(
+            orchestrator.composio,
+            "create_session_and_tools",
+            new=AsyncMock(return_value=("sess_1", fake_tools)),
+        ),
+        patch.object(
+            orchestrator.composio,
+            "execute_tool",
+            new=AsyncMock(return_value={"result_type": "completed", "data": {"messages": [{"subject": "Hello"}]}}),
+        ),
+    ):
+        resp = client.post(
+            "/v1/chat/stream",
+            headers={"X-GMI-API-Key": "test-key", "X-Composio-API-Key": "comp-key"},
+            json={
+                "messages": [{"role": "user", "content": "Check my Gmail"}],
+                "mode": "fast",
+                "enable_composio": True,
+            },
+        )
+
+    assert resp.status_code == 200
+    assert "event: composio" in resp.text
+    assert "GMAIL_FETCH_EMAILS" in resp.text
+    assert "You have 1 unread email." in resp.text
+

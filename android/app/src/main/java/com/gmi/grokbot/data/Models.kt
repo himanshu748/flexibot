@@ -39,6 +39,27 @@ data class SandboxRun(
 )
 
 @Serializable
+data class ComposioRun(
+    val tool: String = "",
+    val status: String = "completed",
+    val output: String = "",
+)
+
+@Serializable
+data class ComposioToolkitStatus(
+    val slug: String,
+    val name: String,
+    val connected: Boolean = false,
+)
+
+@Serializable
+data class ComposioAuthResponse(
+    val toolkit: String,
+    @SerialName("redirect_url") val redirectUrl: String,
+    @SerialName("connection_id") val connectionId: String = "",
+)
+
+@Serializable
 data class UiMessage(
     val id: String = UUID.randomUUID().toString(),
     val role: String, // "user" | "assistant"
@@ -46,6 +67,7 @@ data class UiMessage(
     val reasoning: String = "",
     val sources: List<SearchSource> = emptyList(),
     val sandboxRuns: List<SandboxRun> = emptyList(),
+    val composioRuns: List<ComposioRun> = emptyList(),
     val imageUrls: List<String> = emptyList(),
     val activeToolLabel: String? = null,
     val isStreaming: Boolean = false,
@@ -69,6 +91,8 @@ data class AppSettings(
     val agentboxApiKey: String = "",
     val agentboxAgentSlug: String = "",
     val firecrawlApiKey: String = "",
+    val composioApiKey: String = "",
+    val composioUserId: String = "grokbox-default",
 )
 
 @Serializable
@@ -78,6 +102,7 @@ data class BackendHealth(
     @SerialName("agentbox_configured") val agentboxConfigured: Boolean = false,
     @SerialName("firecrawl_configured") val firecrawlConfigured: Boolean = false,
     @SerialName("firecrawl_keyless_available") val firecrawlKeylessAvailable: Boolean = true,
+    @SerialName("composio_configured") val composioConfigured: Boolean = false,
 )
 
 sealed interface StreamEvent {
@@ -86,10 +111,11 @@ sealed interface StreamEvent {
     data class Reasoning(val text: String) : StreamEvent
     data class Delta(val text: String) : StreamEvent
     data class Sandbox(val run: SandboxRun) : StreamEvent
+    data class Composio(val run: ComposioRun) : StreamEvent
     data class Image(val urls: List<String>, val model: String, val prompt: String) : StreamEvent
     data class Status(val message: String) : StreamEvent
     data class Error(val message: String) : StreamEvent
-    data class Done(val model: String, val sandboxId: String?) : StreamEvent
+    data class Done(val model: String, val sandboxId: String?, val sandboxPaused: Boolean = false) : StreamEvent
 }
 
 val DEFAULT_MODELS: List<ModelOption> = listOf(

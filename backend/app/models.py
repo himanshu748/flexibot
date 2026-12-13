@@ -92,6 +92,10 @@ class ChatRequest(BaseModel):
     mode: Literal["fast", "think", "deepsearch", "imagine"] = "fast"
     enable_web_search: bool = True
     enable_sandbox: bool = False
+    auto_pause_sandbox: bool = True
+    enable_composio: bool = False
+    composio_user_id: str | None = None
+    composio_toolkits: list[str] = Field(default_factory=list)
     conversation_id: str | None = None
     sandbox_id: str | None = None
     image_size: str = "1024x1024"
@@ -102,6 +106,25 @@ class RuntimeKeys(BaseModel):
     agentbox_api_key: str | None = None
     agentbox_agent_slug: str | None = None
     firecrawl_api_key: str | None = None
+    composio_api_key: str | None = None
+
+
+class ComposioToolkitStatus(BaseModel):
+    slug: str
+    name: str
+    connected: bool = False
+
+
+class ComposioAuthRequest(BaseModel):
+    toolkit: str = Field(..., min_length=1, max_length=64)
+    user_id: str | None = None
+    callback_url: str | None = None
+
+
+class ComposioAuthResponse(BaseModel):
+    toolkit: str
+    redirect_url: str
+    connection_id: str = ""
 
 
 class SearchRequest(BaseModel):

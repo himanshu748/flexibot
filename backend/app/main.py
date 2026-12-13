@@ -6,6 +6,9 @@ from app.config import settings
 from app.models import (
     CURATED_MODELS,
     ChatRequest,
+    ComposioAuthRequest,
+    ComposioAuthResponse,
+    ComposioToolkitStatus,
     ImageGenRequest,
     ImageGenResponse,
     ModelInfo,
@@ -16,6 +19,7 @@ from app.models import (
     SearchResponse,
 )
 from app.services.agentbox_client import AgentboxConfigError, AgentboxService
+from app.services.composio_client import ComposioConfigError, ComposioService
 from app.services.firecrawl_client import FirecrawlClient
 from app.services.gmi_chat import GmiChatOrchestrator
 from app.services.gmi_image_client import GmiImageClient
@@ -33,10 +37,12 @@ app.add_middleware(
 firecrawl_client = FirecrawlClient()
 agentbox_service = AgentboxService()
 gmi_image_client = GmiImageClient()
+composio_service = ComposioService()
 orchestrator = GmiChatOrchestrator(
     firecrawl=firecrawl_client,
     agentbox=agentbox_service,
     image_client=gmi_image_client,
+    composio=composio_service,
 )
 
 
@@ -45,12 +51,14 @@ def extract_keys(
     x_agentbox_api_key: str | None = Header(default=None),
     x_agentbox_agent_slug: str | None = Header(default=None),
     x_firecrawl_api_key: str | None = Header(default=None),
+    x_composio_api_key: str | None = Header(default=None),
 ) -> RuntimeKeys:
     return RuntimeKeys(
         gmi_api_key=x_gmi_api_key,
         agentbox_api_key=x_agentbox_api_key,
         agentbox_agent_slug=x_agentbox_agent_slug,
         firecrawl_api_key=x_firecrawl_api_key,
+        composio_api_key=x_composio_api_key,
     )
 
 
@@ -63,6 +71,7 @@ async def health() -> dict[str, object]:
         and bool(settings.gmi_agentbox_agent_slug),
         "firecrawl_configured": bool(settings.firecrawl_api_key),
         "firecrawl_keyless_available": True,
+        "composio_configured": bool(settings.composio_api_key),
         "default_fast_model": settings.default_fast_model,
         "default_think_model": settings.default_think_model,
     }
@@ -80,12 +89,14 @@ async def chat_stream(
     x_agentbox_api_key: str | None = Header(default=None),
     x_agentbox_agent_slug: str | None = Header(default=None),
     x_firecrawl_api_key: str | None = Header(default=None),
+    x_composio_api_key: str | None = Header(default=None),
 ) -> StreamingResponse:
     keys = extract_keys(
         x_gmi_api_key=x_gmi_api_key,
         x_agentbox_api_key=x_agentbox_api_key,
         x_agentbox_agent_slug=x_agentbox_agent_slug,
         x_firecrawl_api_key=x_firecrawl_api_key,
+        x_composio_api_key=x_composio_api_key,
     )
     return StreamingResponse(
         orchestrator.stream_chat(req, keys),
@@ -181,6 +192,19 @@ async def sandbox_resume(
         raise HTTPException(status_code=502, detail=f"Agentbox resume failed: {exc}") from exc
 
 
+@app.get("/v1/sandbox/list")
+async def sandbox_list(
+    x_agentbox_api_key: str | None = Header(default=None),
+    x_gmi_api_key: str | None = Header(default=None),
+) -> list[dict[str, object]]:
+    try:
+        return await agentbox_service.list_sandboxes(api_key=x_agentbox_api_key or x_gmi_api_key)
+    except AgentboxConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Agentbox list failed: {exc}") from exc
+
+
 @app.delete("/v1/sandbox/{sandbox_id}")
 async def sandbox_delete(
     sandbox_id: str,
@@ -193,3 +217,32 @@ async def sandbox_delete(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Agentbox delete failed: {exc}") from exc
+
+
+@app.get("/v1/composio/toolkits", response_model=list[ComposioToolkitStatus])
+async def composio_toolkits(
+    user_id: str | None = None,
+    x_composio_api_key: str | None = Header(default=None),
+) -> list[ComposioToolkitStatus]:
+    try:
+        return await composio_service.list_toolkits(user_id=user_id, api_key=x_composio_api_key)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Composio toolkits failed: {exc}") from exc
+
+
+@app.post("/v1/composio/authorize", response_model=ComposioAuthResponse)
+async def composio_authorize(
+    req: ComposioAuthRequest,
+    x_composio_api_key: str | None = Header(default=None),
+) -> ComposioAuthResponse:
+    try:
+        return await composio_service.authorize(
+            toolkit=req.toolkit,
+            user_id=req.user_id,
+            callback_url=req.callback_url,
+            api_key=x_composio_api_key,
+        )
+    except ComposioConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Composio authorize failed: {exc}") from exc

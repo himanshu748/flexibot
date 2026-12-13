@@ -111,3 +111,20 @@ class AgentboxService:
         client = self._build_client(api_key)
         client.sandboxes.delete(sandbox_id)
         return {"sandbox_id": sandbox_id, "status": "deleted"}
+
+    async def list_sandboxes(self, *, api_key: str | None = None) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(self._list_sync, api_key)
+
+    def _list_sync(self, api_key: str | None) -> list[dict[str, Any]]:
+        client = self._build_client(api_key)
+        items = client.sandboxes.list()
+        out: list[dict[str, Any]] = []
+        for sbx in items or []:
+            out.append(
+                {
+                    "sandbox_id": str(getattr(sbx, "id", None) or getattr(sbx, "sandbox_id", "")),
+                    "status": str(getattr(sbx, "status", "unknown")),
+                    "display_name": str(getattr(sbx, "display_name", "") or ""),
+                }
+            )
+        return out

@@ -36,18 +36,23 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.TravelExplore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
@@ -61,11 +66,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
@@ -90,6 +97,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.gmi.grokbot.data.ChatMode
+import com.gmi.grokbot.data.ComposioRun
+import com.gmi.grokbot.data.ComposioToolkitStatus
 import com.gmi.grokbot.data.SandboxRun
 import com.gmi.grokbot.data.SearchSource
 import com.gmi.grokbot.data.UiMessage
@@ -116,7 +125,10 @@ fun ChatScreen(viewModel: ChatViewModel) {
 
     var input by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
+    var showAppsDialog by remember { mutableStateOf(false) }
+    var showSandboxDialog by remember { mutableStateOf(false) }
     var showModelMenu by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
     val activeConv = state.activeConversation
     val selectedModel = state.models.firstOrNull { it.id == state.selectedModelId } ?: state.models.first()
@@ -130,12 +142,74 @@ fun ChatScreen(viewModel: ChatViewModel) {
     if (showSettings) {
         SettingsDialog(
             currentSettings = state.settings,
+            autoPauseSandbox = state.autoPauseSandbox,
             health = state.health,
             healthError = state.healthError,
             checkingHealth = state.checkingHealth,
+            onToggleAutoPause = { viewModel.toggleAutoPauseSandbox() },
             onDismiss = { showSettings = false },
             onSave = { viewModel.saveSettings(it) },
             onTestConnection = { viewModel.refreshBackendStatus() },
+        )
+    }
+
+    if (showAppsDialog) {
+        ComposioAppsDialog(
+            toolkits = state.composioToolkits,
+            statusMessage = state.composioStatusMessage,
+            onRefresh = { viewModel.refreshComposioToolkits() },
+            onConnect = { slug ->
+                viewModel.requestComposioConnectLink(slug) { url ->
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                }
+            },
+            onDismiss = { showAppsDialog = false },
+        )
+    }
+
+    if (showSandboxDialog && !activeConv.sandboxId.isNullOrBlank()) {
+        AlertDialog(
+            onDismissRequest = { showSandboxDialog = false },
+            title = { Text("Agentbox VM Control", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Sandbox ID: ${activeConv.sandboxId}", fontSize = 12.sp, color = TextSecondary)
+                    Text(
+                        text = if (activeConv.sandboxPaused) "Status: Paused (compute stopped)" else "Status: Running (billing active)",
+                        fontSize = 13.sp,
+                        color = if (activeConv.sandboxPaused) AccentSandbox else AccentImagine,
+                    )
+                    Text(
+                        text = "Pause stops compute while keeping workspace files. Stop & Delete terminates the VM completely.",
+                        fontSize = 12.sp,
+                        color = TextSecondary,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = TextPrimary),
+                    onClick = {
+                        viewModel.stopAndDeleteActiveSandbox()
+                        showSandboxDialog = false
+                    },
+                ) {
+                    Text("Stop & Delete VM")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        viewModel.toggleActiveSandboxPause()
+                        showSandboxDialog = false
+                    }) {
+                        Text(if (activeConv.sandboxPaused) "Resume" else "Pause VM")
+                    }
+                    TextButton(onClick = { showSandboxDialog = false }) {
+                        Text("Close")
+                    }
+                }
+            },
         )
     }
 
@@ -260,27 +334,36 @@ fun ChatScreen(viewModel: ChatViewModel) {
                     actions = {
                         if (!activeConv.sandboxId.isNullOrBlank()) {
                             AssistChip(
-                                onClick = { viewModel.toggleActiveSandboxPause() },
+                                onClick = { showSandboxDialog = true },
                                 label = {
                                     Text(
-                                        text = if (activeConv.sandboxPaused) "Paused" else "Sandbox",
+                                        text = if (activeConv.sandboxPaused) "VM Paused" else "Stop VM",
                                         fontSize = 11.sp,
                                     )
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        if (activeConv.sandboxPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                        if (activeConv.sandboxPaused) Icons.Default.Pause else Icons.Default.PowerSettingsNew,
                                         contentDescription = null,
                                         modifier = Modifier.size(14.dp),
-                                        tint = AccentSandbox,
+                                        tint = if (activeConv.sandboxPaused) AccentSandbox else DangerRed,
                                     )
                                 },
                                 colors = AssistChipDefaults.assistChipColors(
                                     containerColor = SurfaceElevated,
-                                    labelColor = AccentSandbox,
+                                    labelColor = if (activeConv.sandboxPaused) AccentSandbox else DangerRed,
                                 ),
-                                border = BorderStroke(1.dp, AccentSandbox.copy(alpha = 0.4f)),
+                                border = BorderStroke(
+                                    1.dp,
+                                    (if (activeConv.sandboxPaused) AccentSandbox else DangerRed).copy(alpha = 0.45f),
+                                ),
                             )
+                        }
+                        IconButton(onClick = {
+                            viewModel.refreshComposioToolkits()
+                            showAppsDialog = true
+                        }) {
+                            Icon(Icons.Default.Extension, contentDescription = "Composio Apps", tint = TextPrimary)
                         }
                         IconButton(onClick = { showSettings = true }) {
                             Icon(Icons.Default.Settings, contentDescription = "Settings", tint = TextPrimary)
@@ -298,6 +381,8 @@ fun ChatScreen(viewModel: ChatViewModel) {
                     onToggleWebSearch = { viewModel.toggleWebSearch() },
                     enableSandbox = state.enableSandbox,
                     onToggleSandbox = { viewModel.toggleSandbox() },
+                    enableComposio = state.enableComposio,
+                    onToggleComposio = { viewModel.toggleComposio() },
                     isStreaming = state.isStreaming,
                     onSend = {
                         val toSend = input
@@ -460,6 +545,10 @@ private fun MessageBubble(msg: UiMessage) {
             SandboxCard(run)
         }
 
+        msg.composioRuns.forEach { run ->
+            ComposioCard(run)
+        }
+
         msg.imageUrls.forEach { url ->
             AsyncImage(
                 model = url,
@@ -610,6 +699,91 @@ private fun SandboxCard(run: SandboxRun) {
 }
 
 @Composable
+private fun ComposioCard(run: ComposioRun) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = SurfaceDark,
+        border = BorderStroke(1.dp, AccentThink.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.Extension, contentDescription = null, tint = AccentThink, modifier = Modifier.size(15.dp))
+                    Text(run.tool, color = AccentThink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Text(run.status, color = if (run.status == "error") DangerRed else AccentSandbox, fontSize = 11.sp)
+            }
+            if (run.output.isNotBlank()) {
+                Text(
+                    text = run.output.take(400),
+                    color = TextSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    maxLines = 6,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposioAppsDialog(
+    toolkits: List<ComposioToolkitStatus>,
+    statusMessage: String?,
+    onRefresh: () -> Unit,
+    onConnect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Composio Connected Apps", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Connect apps via OAuth so GrokBox can read/act across Gmail, GitHub, Slack, X, Calendar, and Notion.",
+                    fontSize = 12.sp,
+                    color = TextSecondary,
+                )
+                if (!statusMessage.isNullOrBlank()) {
+                    Text(statusMessage, fontSize = 12.sp, color = AccentImagine)
+                }
+                toolkits.forEach { tk ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column {
+                            Text(tk.name, fontSize = 14.sp, color = TextPrimary, fontWeight = FontWeight.Medium)
+                            Text(
+                                text = if (tk.connected) "Connected" else "Not connected",
+                                fontSize = 11.sp,
+                                color = if (tk.connected) AccentSandbox else TextSecondary,
+                            )
+                        }
+                        OutlinedButton(onClick = { onConnect(tk.slug) }) {
+                            Text(if (tk.connected) "Reconnect" else "Connect", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        },
+        dismissButton = {
+            TextButton(onClick = onRefresh) { Text("Refresh") }
+        },
+    )
+}
+
+@Composable
 private fun ComposerBar(
     input: String,
     onInputChange: (String) -> Unit,
@@ -619,6 +793,8 @@ private fun ComposerBar(
     onToggleWebSearch: () -> Unit,
     enableSandbox: Boolean,
     onToggleSandbox: () -> Unit,
+    enableComposio: Boolean,
+    onToggleComposio: () -> Unit,
     isStreaming: Boolean,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -679,6 +855,13 @@ private fun ComposerBar(
                     icon = Icons.Default.Terminal,
                     accent = AccentSandbox,
                     onClick = onToggleSandbox,
+                )
+                ModeChip(
+                    selected = enableComposio,
+                    label = "Composio",
+                    icon = Icons.Default.Extension,
+                    accent = AccentThink,
+                    onClick = onToggleComposio,
                 )
             }
 

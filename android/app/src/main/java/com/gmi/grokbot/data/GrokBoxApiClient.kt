@@ -36,8 +36,17 @@ private data class WireChatRequest(
     val mode: String = "fast",
     val enable_web_search: Boolean = true,
     val enable_sandbox: Boolean = false,
+    val auto_pause_sandbox: Boolean = true,
+    val enable_composio: Boolean = false,
+    val composio_user_id: String? = null,
     val conversation_id: String? = null,
     val sandbox_id: String? = null,
+)
+
+@Serializable
+private data class WireComposioAuthRequest(
+    val toolkit: String,
+    val user_id: String? = null,
 )
 
 class GrokBoxApiClient(
@@ -58,6 +67,7 @@ class GrokBoxApiClient(
         if (settings.agentboxApiKey.isNotBlank()) header("X-Agentbox-API-Key", settings.agentboxApiKey.trim())
         if (settings.agentboxAgentSlug.isNotBlank()) header("X-Agentbox-Agent-Slug", settings.agentboxAgentSlug.trim())
         if (settings.firecrawlApiKey.isNotBlank()) header("X-Firecrawl-API-Key", settings.firecrawlApiKey.trim())
+        if (settings.composioApiKey.isNotBlank()) header("X-Composio-API-Key", settings.composioApiKey.trim())
         return this
     }
 
@@ -113,6 +123,53 @@ class GrokBoxApiClient(
         }
     }
 
+    suspend fun deleteSandbox(settings: AppSettings, sandboxId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "${settings.backendUrl.trimEnd('/')}/v1/sandbox/$sandboxId"
+            val req = Request.Builder()
+                .url(url)
+                .withKeys(settings)
+                .delete()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("Delete failed: HTTP ${resp.code}")
+            }
+        }
+    }
+
+    suspend fun fetchComposioToolkits(settings: AppSettings): Result<List<ComposioToolkitStatus>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val uid = settings.composioUserId.trim().ifEmpty { "grokbox-default" }
+                val url = "${settings.backendUrl.trimEnd('/')}/v1/composio/toolkits?user_id=$uid"
+                val req = Request.Builder().url(url).withKeys(settings).get().build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                    val body = resp.body?.string() ?: error("Empty toolkits response")
+                    json.decodeFromString<List<ComposioToolkitStatus>>(body)
+                }
+            }
+        }
+
+    suspend fun authorizeComposioToolkit(settings: AppSettings, toolkit: String): Result<ComposioAuthResponse> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val uid = settings.composioUserId.trim().ifEmpty { "grokbox-default" }
+                val url = "${settings.backendUrl.trimEnd('/')}/v1/composio/authorize"
+                val body = json.encodeToString(WireComposioAuthRequest(toolkit = toolkit, user_id = uid))
+                val req = Request.Builder()
+                    .url(url)
+                    .withKeys(settings)
+                    .post(body.toRequestBody(jsonMediaType))
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) error("HTTP ${resp.code}: $raw")
+                    json.decodeFromString<ComposioAuthResponse>(raw)
+                }
+            }
+        }
+
     fun streamChat(
         settings: AppSettings,
         history: List<UiMessage>,
@@ -120,6 +177,8 @@ class GrokBoxApiClient(
         mode: ChatMode,
         enableWebSearch: Boolean,
         enableSandbox: Boolean,
+        autoPauseSandbox: Boolean,
+        enableComposio: Boolean,
         conversationId: String,
         sandboxId: String?,
     ): Flow<StreamEvent> = callbackFlow {
@@ -133,6 +192,9 @@ class GrokBoxApiClient(
             mode = mode.apiValue,
             enable_web_search = enableWebSearch,
             enable_sandbox = enableSandbox,
+            auto_pause_sandbox = autoPauseSandbox,
+            enable_composio = enableComposio,
+            composio_user_id = settings.composioUserId.trim().ifEmpty { "grokbox-default" },
             conversation_id = conversationId,
             sandbox_id = sandboxId,
         )
@@ -195,6 +257,11 @@ class GrokBoxApiClient(
                         ?: return null
                     StreamEvent.Sandbox(run)
                 }
+                "composio" -> {
+                    val run = runCatching { json.decodeFromJsonElement(ComposioRun.serializer(), obj) }.getOrNull()
+                        ?: return null
+                    StreamEvent.Composio(run)
+                }
                 "image" -> {
                     val urls = obj["urls"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
                     StreamEvent.Image(
@@ -208,6 +275,7 @@ class GrokBoxApiClient(
                 "done" -> StreamEvent.Done(
                     model = obj["model"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     sandboxId = obj["sandbox_id"]?.jsonPrimitive?.contentOrNull,
+                    sandboxPaused = obj["sandbox_paused"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false,
                 )
                 else -> null
             }
