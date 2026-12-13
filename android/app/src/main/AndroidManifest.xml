@@ -7,7 +7,7 @@
         android:allowBackup="true"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.GrokBox"
+        android:theme="@style/Theme.FlexiBot"
         android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"

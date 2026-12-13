@@ -50,7 +50,7 @@ class ComposioService:
         api_key: str | None,
     ) -> tuple[str, list[dict[str, Any]]]:
         client = self._build_client(api_key)
-        uid = (user_id or settings.composio_default_user_id).strip() or "grokbox-default"
+        uid = (user_id or settings.composio_default_user_id).strip() or "flexibot-default"
         session = client.sessions.create(user_id=uid, toolkits=toolkits or None)
         raw_tools = session.tools()
         tools_list = [dict(t) if isinstance(t, dict) else t.model_dump(mode="json") for t in raw_tools]
@@ -87,7 +87,7 @@ class ComposioService:
         if session_id:
             session = client.sessions.use(session_id)
         else:
-            uid = (user_id or settings.composio_default_user_id).strip() or "grokbox-default"
+            uid = (user_id or settings.composio_default_user_id).strip() or "flexibot-default"
             session = client.sessions.create(user_id=uid)
         result = session.execute(tool_slug, arguments=arguments)
         if hasattr(result, "model_dump"):
@@ -110,7 +110,7 @@ class ComposioService:
 
     def _list_toolkits_sync(self, user_id: str | None, api_key: str) -> list[ComposioToolkitStatus]:
         client = self._build_client(api_key)
-        uid = (user_id or settings.composio_default_user_id).strip() or "grokbox-default"
+        uid = (user_id or settings.composio_default_user_id).strip() or "flexibot-default"
         session = client.sessions.create(user_id=uid)
         slugs = [slug for slug, _ in POPULAR_TOOLKITS]
         details = session.toolkits(toolkits=slugs)
@@ -144,7 +144,7 @@ class ComposioService:
         api_key: str | None,
     ) -> ComposioAuthResponse:
         client = self._build_client(api_key)
-        uid = (user_id or settings.composio_default_user_id).strip() or "grokbox-default"
+        uid = (user_id or settings.composio_default_user_id).strip() or "flexibot-default"
         session = client.sessions.create(user_id=uid)
         req = session.authorize(toolkit.strip().lower(), callback_url=callback_url)
         return ComposioAuthResponse(

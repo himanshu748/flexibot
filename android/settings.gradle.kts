@@ -16,5 +16,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "GrokBox"
+rootProject.name = "FlexiBot"
 include(":app")

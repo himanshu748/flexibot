@@ -1,4 +1,4 @@
-# GrokBox — Open-Source Mobile Grok Replacement on GMI Cloud
+# FlexiBot — Open-Source Mobile AI Assistant on GMI Cloud
 
 Native Android (Kotlin + Jetpack Compose) AI assistant powered by **GMI Cloud Inference**, **GMI Agentbox** cloud sandboxes, **Firecrawl** live web search, and **Composio** app integrations.
 

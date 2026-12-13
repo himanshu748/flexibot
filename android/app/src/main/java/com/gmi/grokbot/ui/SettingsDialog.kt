@@ -54,7 +54,7 @@ fun SettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("GrokBox Settings", fontWeight = FontWeight.SemiBold) },
+        title = { Text("FlexiBot Settings", fontWeight = FontWeight.SemiBold) },
         text = {
             Column(
                 modifier = Modifier
@@ -155,7 +155,7 @@ fun SettingsDialog(
                     value = composioUserId,
                     onValueChange = { composioUserId = it },
                     label = { Text("Composio User ID") },
-                    placeholder = { Text("grokbox-default") },
+                    placeholder = { Text("flexibot-default") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -179,7 +179,7 @@ fun SettingsDialog(
                             agentboxAgentSlug = agentSlug.trim(),
                             firecrawlApiKey = firecrawlKey.trim(),
                             composioApiKey = composioKey.trim(),
-                            composioUserId = composioUserId.trim().ifEmpty { "grokbox-default" },
+                            composioUserId = composioUserId.trim().ifEmpty { "flexibot-default" },
                         )
                     )
                     onDismiss()

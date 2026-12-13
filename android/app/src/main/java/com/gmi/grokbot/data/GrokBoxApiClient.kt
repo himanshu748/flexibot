@@ -140,7 +140,7 @@ class GrokBoxApiClient(
     suspend fun fetchComposioToolkits(settings: AppSettings): Result<List<ComposioToolkitStatus>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val uid = settings.composioUserId.trim().ifEmpty { "grokbox-default" }
+                val uid = settings.composioUserId.trim().ifEmpty { "flexibot-default" }
                 val url = "${settings.backendUrl.trimEnd('/')}/v1/composio/toolkits?user_id=$uid"
                 val req = Request.Builder().url(url).withKeys(settings).get().build()
                 httpClient.newCall(req).execute().use { resp ->
@@ -154,7 +154,7 @@ class GrokBoxApiClient(
     suspend fun authorizeComposioToolkit(settings: AppSettings, toolkit: String): Result<ComposioAuthResponse> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val uid = settings.composioUserId.trim().ifEmpty { "grokbox-default" }
+                val uid = settings.composioUserId.trim().ifEmpty { "flexibot-default" }
                 val url = "${settings.backendUrl.trimEnd('/')}/v1/composio/authorize"
                 val body = json.encodeToString(WireComposioAuthRequest(toolkit = toolkit, user_id = uid))
                 val req = Request.Builder()
@@ -194,7 +194,7 @@ class GrokBoxApiClient(
             enable_sandbox = enableSandbox,
             auto_pause_sandbox = autoPauseSandbox,
             enable_composio = enableComposio,
-            composio_user_id = settings.composioUserId.trim().ifEmpty { "grokbox-default" },
+            composio_user_id = settings.composioUserId.trim().ifEmpty { "flexibot-default" },
             conversation_id = conversationId,
             sandbox_id = sandboxId,
         )

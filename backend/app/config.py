@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     firecrawl_base_url: str = "https://api.firecrawl.dev"
 
     composio_api_key: str = ""
-    composio_default_user_id: str = "grokbox-default"
+    composio_default_user_id: str = "flexibot-default"
 
     default_fast_model: str = "deepseek-ai/DeepSeek-V4-Flash"
     default_think_model: str = "deepseek-ai/DeepSeek-V4-Pro"

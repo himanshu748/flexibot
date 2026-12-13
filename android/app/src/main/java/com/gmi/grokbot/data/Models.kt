@@ -92,7 +92,7 @@ data class AppSettings(
     val agentboxAgentSlug: String = "",
     val firecrawlApiKey: String = "",
     val composioApiKey: String = "",
-    val composioUserId: String = "grokbox-default",
+    val composioUserId: String = "flexibot-default",
 )
 
 @Serializable

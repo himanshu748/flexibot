@@ -24,7 +24,7 @@ from app.services.firecrawl_client import FirecrawlClient
 from app.services.gmi_chat import GmiChatOrchestrator
 from app.services.gmi_image_client import GmiImageClient
 
-app = FastAPI(title="GrokBox Backend (GMI Cloud + Agentbox + Firecrawl)", version="0.1.0")
+app = FastAPI(title="FlexiBot Backend (GMI Cloud + Agentbox + Firecrawl + Composio)", version="0.1.0")
 
 app.add_middleware(
     CORSMiddleware,

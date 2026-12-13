@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "grokbox_prefs")
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "flexibot_prefs")
 
 class LocalStore(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true }

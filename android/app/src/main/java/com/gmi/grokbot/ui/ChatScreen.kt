@@ -224,7 +224,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("GrokBox", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text("FlexiBot", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                     IconButton(onClick = {
                         viewModel.newConversation()
                         scope.launch { drawerState.close() }
@@ -439,7 +439,7 @@ private fun EmptyWelcome(
             modifier = Modifier.size(40.dp),
         )
         Spacer(Modifier.height(12.dp))
-        Text("GrokBox", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+        Text("FlexiBot", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
         Spacer(Modifier.height(4.dp))
         Text(
             "GMI Cloud Models • Firecrawl Web Search • Agentbox Sandboxes",
@@ -746,7 +746,7 @@ private fun ComposioAppsDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "Connect apps via OAuth so GrokBox can read/act across Gmail, GitHub, Slack, X, Calendar, and Notion.",
+                    text = "Connect apps via OAuth so FlexiBot can read/act across Gmail, GitHub, Slack, X, Calendar, and Notion.",
                     fontSize = 12.sp,
                     color = TextSecondary,
                 )
@@ -880,7 +880,7 @@ private fun ComposerBar(
                             text = when (mode) {
                                 ChatMode.IMAGINE -> "Describe an image to generate..."
                                 ChatMode.DEEPSEARCH -> "Ask anything to DeepSearch via Firecrawl..."
-                                else -> "Ask GrokBox anything..."
+                                else -> "Ask FlexiBot anything..."
                             },
                             color = TextSecondary,
                             fontSize = 14.sp,
