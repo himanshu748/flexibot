@@ -1,0 +1,766 @@
+package com.gmi.grokbot.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.TravelExplore
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.gmi.grokbot.data.ChatMode
+import com.gmi.grokbot.data.SandboxRun
+import com.gmi.grokbot.data.SearchSource
+import com.gmi.grokbot.data.UiMessage
+import com.gmi.grokbot.ui.theme.AccentImagine
+import com.gmi.grokbot.ui.theme.AccentSandbox
+import com.gmi.grokbot.ui.theme.AccentSearch
+import com.gmi.grokbot.ui.theme.AccentThink
+import com.gmi.grokbot.ui.theme.BorderSubtle
+import com.gmi.grokbot.ui.theme.DangerRed
+import com.gmi.grokbot.ui.theme.ObsidianBg
+import com.gmi.grokbot.ui.theme.SurfaceDark
+import com.gmi.grokbot.ui.theme.SurfaceElevated
+import com.gmi.grokbot.ui.theme.TextPrimary
+import com.gmi.grokbot.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(viewModel: ChatViewModel) {
+    val state by viewModel.uiState.collectAsState()
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+
+    var input by remember { mutableStateOf("") }
+    var showSettings by remember { mutableStateOf(false) }
+    var showModelMenu by remember { mutableStateOf(false) }
+
+    val activeConv = state.activeConversation
+    val selectedModel = state.models.firstOrNull { it.id == state.selectedModelId } ?: state.models.first()
+
+    LaunchedEffect(activeConv.messages.size, activeConv.messages.lastOrNull()?.content?.length) {
+        if (activeConv.messages.isNotEmpty()) {
+            listState.animateScrollToItem(activeConv.messages.lastIndex)
+        }
+    }
+
+    if (showSettings) {
+        SettingsDialog(
+            currentSettings = state.settings,
+            health = state.health,
+            healthError = state.healthError,
+            checkingHealth = state.checkingHealth,
+            onDismiss = { showSettings = false },
+            onSave = { viewModel.saveSettings(it) },
+            onTestConnection = { viewModel.refreshBackendStatus() },
+        )
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(drawerContainerColor = SurfaceDark) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("GrokBox", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                    IconButton(onClick = {
+                        viewModel.newConversation()
+                        scope.launch { drawerState.close() }
+                    }) {
+                        Icon(Icons.Default.Add, contentDescription = "New Chat", tint = TextPrimary)
+                    }
+                }
+                HorizontalDivider(color = BorderSubtle)
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(vertical = 8.dp),
+                ) {
+                    items(state.conversations, key = { it.id }) { conv ->
+                        NavigationDrawerItem(
+                            label = {
+                                Text(
+                                    text = conv.title,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            selected = conv.id == activeConv.id,
+                            onClick = {
+                                viewModel.selectConversation(conv.id)
+                                scope.launch { drawerState.close() }
+                            },
+                            badge = {
+                                IconButton(
+                                    onClick = { viewModel.deleteConversation(conv.id) },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "Delete",
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            },
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                    }
+                }
+            }
+        },
+    ) {
+        Scaffold(
+            containerColor = ObsidianBg,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = ObsidianBg),
+                    navigationIcon = {
+                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                            Icon(Icons.Default.Menu, contentDescription = "History", tint = TextPrimary)
+                        }
+                    },
+                    title = {
+                        Box {
+                            Surface(
+                                onClick = { showModelMenu = true },
+                                shape = RoundedCornerShape(20.dp),
+                                color = SurfaceElevated,
+                                border = BorderStroke(1.dp, BorderSubtle),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = selectedModel.label,
+                                        color = TextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Icon(
+                                        Icons.Default.ExpandMore,
+                                        contentDescription = "Select Model",
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = showModelMenu,
+                                onDismissRequest = { showModelMenu = false },
+                                containerColor = SurfaceElevated,
+                            ) {
+                                state.models.forEach { m ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(m.label, color = TextPrimary, fontSize = 14.sp)
+                                                Text("${m.provider} • ${m.category}", color = TextSecondary, fontSize = 11.sp)
+                                            }
+                                        },
+                                        onClick = {
+                                            viewModel.selectModel(m.id)
+                                            showModelMenu = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    actions = {
+                        if (!activeConv.sandboxId.isNullOrBlank()) {
+                            AssistChip(
+                                onClick = { viewModel.toggleActiveSandboxPause() },
+                                label = {
+                                    Text(
+                                        text = if (activeConv.sandboxPaused) "Paused" else "Sandbox",
+                                        fontSize = 11.sp,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (activeConv.sandboxPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = AccentSandbox,
+                                    )
+                                },
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = SurfaceElevated,
+                                    labelColor = AccentSandbox,
+                                ),
+                                border = BorderStroke(1.dp, AccentSandbox.copy(alpha = 0.4f)),
+                            )
+                        }
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Settings", tint = TextPrimary)
+                        }
+                    },
+                )
+            },
+            bottomBar = {
+                ComposerBar(
+                    input = input,
+                    onInputChange = { input = it },
+                    mode = state.mode,
+                    onSelectMode = { viewModel.setMode(it) },
+                    enableWebSearch = state.enableWebSearch,
+                    onToggleWebSearch = { viewModel.toggleWebSearch() },
+                    enableSandbox = state.enableSandbox,
+                    onToggleSandbox = { viewModel.toggleSandbox() },
+                    isStreaming = state.isStreaming,
+                    onSend = {
+                        val toSend = input
+                        input = ""
+                        viewModel.sendMessage(toSend)
+                    },
+                    onStop = { viewModel.stopStreaming() },
+                )
+            },
+        ) { innerPadding ->
+            if (activeConv.messages.isEmpty()) {
+                EmptyWelcome(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    onPickPrompt = { prompt, mode, sandbox ->
+                        viewModel.setMode(mode)
+                        if (sandbox && !state.enableSandbox) viewModel.toggleSandbox()
+                        viewModel.sendMessage(prompt)
+                    },
+                )
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    items(activeConv.messages, key = { it.id }) { msg ->
+                        MessageBubble(msg)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyWelcome(
+    modifier: Modifier = Modifier,
+    onPickPrompt: (String, ChatMode, Boolean) -> Unit,
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            Icons.Default.AutoAwesome,
+            contentDescription = null,
+            tint = TextPrimary,
+            modifier = Modifier.size(40.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        Text("GrokBox", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "GMI Cloud Models • Firecrawl Web Search • Agentbox Sandboxes",
+            fontSize = 12.sp,
+            color = TextSecondary,
+        )
+        Spacer(Modifier.height(24.dp))
+
+        val starters = listOf(
+            Triple("What happened in AI news today?", ChatMode.FAST, false),
+            Triple("DeepSearch GMI Cloud H200 vs H100 inference pricing", ChatMode.DEEPSEARCH, false),
+            Triple("Write and run a Python script in Agentbox to compute the first 25 primes", ChatMode.THINK, true),
+            Triple("A minimalist obsidian robot holding a glowing blue orb, studio lighting", ChatMode.IMAGINE, false),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            starters.forEach { (prompt, mode, sandbox) ->
+                Surface(
+                    onClick = { onPickPrompt(prompt, mode, sandbox) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = SurfaceDark,
+                    border = BorderStroke(1.dp, BorderSubtle),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = prompt,
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = mode.label,
+                            color = TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageBubble(msg: UiMessage) {
+    val isUser = msg.role == "user"
+    if (isUser) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Surface(
+                shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp),
+                color = SurfaceElevated,
+                border = BorderStroke(1.dp, BorderSubtle),
+                modifier = Modifier.widthIn(max = 310.dp),
+            ) {
+                Text(
+                    text = msg.content,
+                    color = TextPrimary,
+                    fontSize = 15.sp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+        }
+        return
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (!msg.activeToolLabel.isNullOrBlank()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(SurfaceDark)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = AccentSearch,
+                )
+                Text(msg.activeToolLabel, fontSize = 12.sp, color = AccentSearch)
+            }
+        }
+
+        if (msg.reasoning.isNotBlank()) {
+            ReasoningCard(msg.reasoning, msg.isStreaming)
+        }
+
+        if (msg.sources.isNotEmpty()) {
+            SourcesCarousel(msg.sources)
+        }
+
+        msg.sandboxRuns.forEach { run ->
+            SandboxCard(run)
+        }
+
+        msg.imageUrls.forEach { url ->
+            AsyncImage(
+                model = url,
+                contentDescription = "Generated image",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(260.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(SurfaceDark),
+            )
+        }
+
+        if (msg.content.isNotBlank()) {
+            Text(
+                text = msg.content,
+                color = if (msg.isError) DangerRed else TextPrimary,
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
+            )
+        } else if (msg.isStreaming && msg.activeToolLabel.isNullOrBlank()) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = TextSecondary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReasoningCard(reasoning: String, isStreaming: Boolean) {
+    var expanded by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = SurfaceDark,
+        border = BorderStroke(1.dp, AccentThink.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.Psychology, contentDescription = null, tint = AccentThink, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = if (isStreaming) "Thinking..." else "Reasoning trace",
+                        color = AccentThink,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Icon(
+                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            if (expanded) {
+                Spacer(Modifier.height(6.dp))
+                Text(reasoning, color = TextSecondary, fontSize = 12.sp, lineHeight = 18.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourcesCarousel(sources: List<SearchSource>) {
+    val context = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Default.Language, contentDescription = null, tint = AccentSearch, modifier = Modifier.size(14.dp))
+            Text("Firecrawl Sources (${sources.size})", fontSize = 12.sp, color = AccentSearch, fontWeight = FontWeight.SemiBold)
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(sources) { item ->
+                val host = runCatching { Uri.parse(item.url).host.orEmpty().removePrefix("www.") }.getOrDefault(item.url)
+                Surface(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.url)))
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = SurfaceDark,
+                    border = BorderStroke(1.dp, BorderSubtle),
+                    modifier = Modifier.width(200.dp),
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(item.title, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(host, color = AccentSearch, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SandboxCard(run: SandboxRun) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xFF0D1117),
+        border = BorderStroke(1.dp, AccentSandbox.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.Terminal, contentDescription = null, tint = AccentSandbox, modifier = Modifier.size(15.dp))
+                    Text(
+                        text = "Agentbox ${run.sandboxId.take(10)}",
+                        color = AccentSandbox,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                val codeLabel = run.exitCode?.let { "exit $it" } ?: run.status
+                Text(codeLabel, color = if (run.exitCode == 0) AccentSandbox else DangerRed, fontSize = 11.sp)
+            }
+            if (run.stdout.isNotBlank()) {
+                Text(
+                    text = run.stdout.trimEnd(),
+                    color = TextPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                )
+            }
+            if (run.stderr.isNotBlank()) {
+                Text(
+                    text = run.stderr.trimEnd(),
+                    color = DangerRed,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposerBar(
+    input: String,
+    onInputChange: (String) -> Unit,
+    mode: ChatMode,
+    onSelectMode: (ChatMode) -> Unit,
+    enableWebSearch: Boolean,
+    onToggleWebSearch: () -> Unit,
+    enableSandbox: Boolean,
+    onToggleSandbox: () -> Unit,
+    isStreaming: Boolean,
+    onSend: () -> Unit,
+    onStop: () -> Unit,
+) {
+    Surface(
+        color = SurfaceDark,
+        tonalElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .imePadding(),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ModeChip(
+                    selected = mode == ChatMode.FAST,
+                    label = "Fast",
+                    icon = Icons.Default.Bolt,
+                    accent = TextPrimary,
+                    onClick = { onSelectMode(ChatMode.FAST) },
+                )
+                ModeChip(
+                    selected = mode == ChatMode.THINK,
+                    label = "Think",
+                    icon = Icons.Default.Psychology,
+                    accent = AccentThink,
+                    onClick = { onSelectMode(ChatMode.THINK) },
+                )
+                ModeChip(
+                    selected = mode == ChatMode.DEEPSEARCH,
+                    label = "DeepSearch",
+                    icon = Icons.Default.TravelExplore,
+                    accent = AccentSearch,
+                    onClick = { onSelectMode(ChatMode.DEEPSEARCH) },
+                )
+                ModeChip(
+                    selected = mode == ChatMode.IMAGINE,
+                    label = "Imagine",
+                    icon = Icons.Default.Image,
+                    accent = AccentImagine,
+                    onClick = { onSelectMode(ChatMode.IMAGINE) },
+                )
+                ModeChip(
+                    selected = enableWebSearch,
+                    label = "Firecrawl",
+                    icon = Icons.Default.Language,
+                    accent = AccentSearch,
+                    onClick = onToggleWebSearch,
+                )
+                ModeChip(
+                    selected = enableSandbox,
+                    label = "Agentbox",
+                    icon = Icons.Default.Terminal,
+                    accent = AccentSandbox,
+                    onClick = onToggleSandbox,
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = onInputChange,
+                    placeholder = {
+                        Text(
+                            text = when (mode) {
+                                ChatMode.IMAGINE -> "Describe an image to generate..."
+                                ChatMode.DEEPSEARCH -> "Ask anything to DeepSearch via Firecrawl..."
+                                else -> "Ask GrokBox anything..."
+                            },
+                            color = TextSecondary,
+                            fontSize = 14.sp,
+                        )
+                    },
+                    shape = RoundedCornerShape(22.dp),
+                    maxLines = 4,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = BorderSubtle,
+                        unfocusedBorderColor = BorderSubtle,
+                        focusedContainerColor = ObsidianBg,
+                        unfocusedContainerColor = ObsidianBg,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+
+                IconButton(
+                    onClick = { if (isStreaming) onStop() else onSend() },
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(if (isStreaming) DangerRed else TextPrimary),
+                ) {
+                    Icon(
+                        imageVector = if (isStreaming) Icons.Default.Stop else Icons.AutoMirrored.Filled.Send,
+                        contentDescription = if (isStreaming) "Stop" else "Send",
+                        tint = ObsidianBg,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModeChip(
+    selected: Boolean,
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, fontSize = 12.sp) },
+        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp)) },
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = ObsidianBg,
+            labelColor = TextSecondary,
+            iconColor = TextSecondary,
+            selectedContainerColor = accent.copy(alpha = 0.16f),
+            selectedLabelColor = accent,
+            selectedLeadingIconColor = accent,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = BorderSubtle,
+            selectedBorderColor = accent.copy(alpha = 0.5f),
+        ),
+    )
+}

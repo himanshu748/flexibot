@@ -1,0 +1,133 @@
+from collections.abc import AsyncIterator
+from typing import Any
+from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
+
+from app.main import app, orchestrator
+from app.models import ImageGenResponse, SandboxExecResponse, SearchResponse, SearchResultItem
+
+client = TestClient(app)
+
+
+def test_health_endpoint() -> None:
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "ok"
+    assert body["firecrawl_keyless_available"] is True
+
+
+def test_models_endpoint() -> None:
+    resp = client.get("/v1/models")
+    assert resp.status_code == 200
+    models = resp.json()
+    ids = {m["id"] for m in models}
+    assert "deepseek-ai/DeepSeek-V4-Flash" in ids
+    assert "deepseek-ai/DeepSeek-V4-Pro" in ids
+    assert "gpt-image-2-generate" in ids
+
+
+def test_chat_stream_requires_gmi_key() -> None:
+    resp = client.post(
+        "/v1/chat/stream",
+        json={"messages": [{"role": "user", "content": "hi"}], "mode": "fast"},
+    )
+    assert resp.status_code == 200
+    assert "event: error" in resp.text
+    assert "Missing GMI Cloud API key" in resp.text
+
+
+def test_chat_stream_with_tool_calling_firecrawl_and_agentbox() -> None:
+    round_counter = {"n": 0}
+
+    async def fake_stream_completion(
+        *,
+        gmi_key: str,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+    ) -> AsyncIterator[tuple[str, Any]]:
+        round_counter["n"] += 1
+        if round_counter["n"] == 1:
+            yield (
+                "tool_call_chunk",
+                {
+                    "index": 0,
+                    "id": "call_fc_1",
+                    "function": {"name": "firecrawl_search", "arguments": '{"query":"GMI Cloud"}'},
+                },
+            )
+            yield (
+                "tool_call_chunk",
+                {
+                    "index": 1,
+                    "id": "call_ab_1",
+                    "function": {"name": "agentbox_run", "arguments": '{"command":"python3 -c \'print(42)\'"}'},
+                },
+            )
+        else:
+            yield ("reasoning", "Checking search and sandbox output...")
+            yield ("delta", "GMI Cloud is live and 42 was printed.")
+
+    fake_search = SearchResponse(
+        query="GMI Cloud",
+        used_api_key=False,
+        results=[SearchResultItem(title="GMI Cloud", url="https://www.gmicloud.ai", snippet="GPU Cloud")],
+    )
+    fake_sandbox = SandboxExecResponse(
+        sandbox_id="sbx_123",
+        status="completed",
+        exit_code=0,
+        stdout="42\n",
+        stderr="",
+    )
+
+    with (
+        patch.object(orchestrator, "_stream_completion", side_effect=fake_stream_completion),
+        patch.object(orchestrator.firecrawl, "search", new=AsyncMock(return_value=fake_search)),
+        patch.object(orchestrator.agentbox, "execute", new=AsyncMock(return_value=fake_sandbox)),
+    ):
+        resp = client.post(
+            "/v1/chat/stream",
+            headers={"X-GMI-API-Key": "test-key"},
+            json={
+                "messages": [{"role": "user", "content": "Search GMI Cloud and print 42"}],
+                "mode": "think",
+                "enable_web_search": True,
+                "enable_sandbox": True,
+            },
+        )
+
+    assert resp.status_code == 200
+    assert "event: sources" in resp.text
+    assert "https://www.gmicloud.ai" in resp.text
+    assert "event: sandbox" in resp.text
+    assert "sbx_123" in resp.text
+    assert "event: reasoning" in resp.text
+    assert "event: delta" in resp.text
+    assert "GMI Cloud is live and 42 was printed." in resp.text
+    assert "event: done" in resp.text
+
+
+def test_imagine_mode_streams_image() -> None:
+    fake_img = ImageGenResponse(
+        request_id="req_1",
+        model="gpt-image-2-generate",
+        status="success",
+        urls=["https://example.com/fox.png"],
+    )
+    with patch.object(orchestrator.image_client, "generate", new=AsyncMock(return_value=fake_img)):
+        resp = client.post(
+            "/v1/chat/stream",
+            headers={"X-GMI-API-Key": "test-key"},
+            json={
+                "messages": [{"role": "user", "content": "A cyberpunk fox"}],
+                "mode": "imagine",
+            },
+        )
+
+    assert resp.status_code == 200
+    assert "event: image" in resp.text
+    assert "https://example.com/fox.png" in resp.text
+    assert "event: done" in resp.text
