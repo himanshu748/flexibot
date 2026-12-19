@@ -211,6 +211,7 @@ class GmiChatOrchestrator:
 
         current_sandbox_id = req.sandbox_id
         sandbox_used_this_turn = False
+        inference_error: str | None = None
 
         for _round in range(3):
             tool_calls_acc: dict[int, dict[str, Any]] = {}
@@ -242,22 +243,11 @@ class GmiChatOrchestrator:
                         if fn.get("arguments"):
                             entry["function"]["arguments"] += fn["arguments"]
             except Exception as exc:
-                yield sse_event("error", {"message": f"GMI Cloud inference error: {exc}"})
-                return
+                inference_error = f"GMI Cloud inference error: {exc}"
+                break
 
             if not tool_calls_acc:
-                sandbox_paused = False
-                if sandbox_used_this_turn and req.auto_pause_sandbox and current_sandbox_id:
-                    try:
-                        await self.agentbox.pause(current_sandbox_id, api_key=keys.agentbox_api_key or gmi_key)
-                        sandbox_paused = True
-                    except Exception:
-                        pass
-                yield sse_event(
-                    "done",
-                    {"model": model, "sandbox_id": current_sandbox_id, "sandbox_paused": sandbox_paused},
-                )
-                return
+                break
 
             ordered_calls = [tool_calls_acc[i] for i in sorted(tool_calls_acc.keys())]
             messages.append(
@@ -369,6 +359,9 @@ class GmiChatOrchestrator:
                 sandbox_paused = True
             except Exception:
                 pass
+        if inference_error is not None:
+            yield sse_event("error", {"message": inference_error})
+            return
         yield sse_event("done", {"model": model, "sandbox_id": current_sandbox_id, "sandbox_paused": sandbox_paused})
 
     async def _stream_completion(

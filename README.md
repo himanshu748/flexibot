@@ -6,7 +6,7 @@ Native Android (Kotlin + Jetpack Compose) AI assistant powered by **GMI Cloud In
 
 - **GMI Cloud Models (`api.gmi-serving.com/v1`):** Streaming Fast, Think (live reasoning trace), DeepSearch, and Imagine modes across DeepSeek V4 Pro/Flash, DeepSeek R1, Claude Sonnet 4.6, Llama 3.3 70B, GLM-5, GPT Image 2, and Reve 2.1.
 - **Firecrawl Live Web Search (`/v2/search`):** Quick web/news search and full-markdown DeepSearch with inline citation cards. Works on Firecrawl's keyless free tier or with `FIRECRAWL_API_KEY`.
-- **GMI Agentbox Sandboxes (`gmi-agentbox-sdk`):** Isolated Python/shell execution with **auto-pause after every turn** (enabled by default) plus one-tap **Pause / Resume** and **Stop & Delete VM** controls in the top bar so idle VMs never rack up compute bills.
+- **GMI Agentbox Sandboxes (`gmi-agentbox-sdk`):** Isolated Python/shell execution with **auto-pause after sandbox use** (enabled by default, including when the next inference request fails) plus one-tap **Pause / Resume** and **Stop & Delete VM** controls in the top bar to manage idle compute. Auto-pause is best effort. After a disconnect or failed pause, check the VM status and pause or delete it manually.
 - **Composio App Integrations (`composio`):** OAuth connect flow inside the Android app for Gmail, GitHub, Slack, X (Twitter), Google Calendar, and Notion, exposed to the model via Composio Tool Router sessions.
 - **Zero-key phone option:** Put your API keys in `backend/.env` once, or optionally override them per device in the app's Settings screen.
 
