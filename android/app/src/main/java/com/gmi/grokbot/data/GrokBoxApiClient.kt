@@ -2,6 +2,7 @@ package com.gmi.grokbot.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
@@ -30,6 +31,9 @@ private data class WireMessage(
 )
 
 @Serializable
+private data class DirectRequest(val model: String, val messages: List<WireMessage>, val stream: Boolean)
+
+@Serializable
 private data class WireChatRequest(
     val messages: List<WireMessage>,
     val model: String? = null,
@@ -52,7 +56,7 @@ private data class WireComposioAuthRequest(
 class GrokBoxApiClient(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS) // SSE streams stay open
+        .readTimeout(180, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .build(),
 ) {
@@ -91,6 +95,18 @@ class GrokBoxApiClient(
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
                 val body = resp.body?.string() ?: error("Empty models response")
                 json.decodeFromString<List<ModelOption>>(body)
+            }
+        }
+    }
+
+    suspend fun sandboxStatus(settings: AppSettings, sandboxId: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "${settings.backendUrl.trimEnd('/')}/v1/sandbox/$sandboxId/status"
+            val request = Request.Builder().url(url).withKeys(settings).get().build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) error("Status unavailable")
+                json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject
+                    .getValue("status").jsonPrimitive.content
             }
         }
     }
@@ -199,19 +215,32 @@ class GrokBoxApiClient(
             sandbox_id = sandboxId,
         )
 
-        val url = "${settings.backendUrl.trimEnd('/')}/v1/chat/stream"
-        val request = Request.Builder()
-            .url(url)
-            .withKeys(settings)
-            .header("Accept", "text/event-stream")
-            .post(json.encodeToString(payload).toRequestBody(jsonMediaType))
-            .build()
+        val request = if (settings.direct) {
+            if (settings.sessionKey.isBlank() || modelId.isNullOrBlank()) {
+                trySend(StreamEvent.Error("Enter a direct GMI key in Settings to start chatting."))
+                close()
+                return@callbackFlow
+            }
+            val body = json.encodeToString(DirectRequest(modelId, wireMessages, true))
+            Request.Builder()
+                .url("https://api.gmi-serving.com/v1/chat/completions")
+                .header("Authorization", "Bearer ${settings.sessionKey.trim()}")
+                .post(body.toRequestBody(jsonMediaType))
+        } else {
+            Request.Builder()
+                .url("${settings.backendUrl.trimEnd('/')}/v1/chat/stream")
+                .withKeys(settings)
+                .post(json.encodeToString(payload).toRequestBody(jsonMediaType))
+        }.header("Accept", "text/event-stream").build()
 
         val listener = object : EventSourceListener() {
             override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
-                val parsed = parseSseEvent(type ?: "message", data, json)
-                if (parsed != null) {
-                    trySend(parsed)
+                val events = runCatching {
+                    if (settings.direct) parseDirect(data, modelId.orEmpty())
+                    else listOfNotNull(parseSseEvent(type ?: "message", data, json))
+                }.getOrElse { listOf(StreamEvent.Error("Invalid streaming response.")) }
+                for (parsed in events) {
+                    trySendBlocking(parsed)
                     if (parsed is StreamEvent.Done || parsed is StreamEvent.Error) {
                         close()
                     }
@@ -219,12 +248,13 @@ class GrokBoxApiClient(
             }
 
             override fun onClosed(eventSource: EventSource) {
+                trySendBlocking(StreamEvent.Error("Connection closed before the reply finished."))
                 close()
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
                 val msg = t?.message ?: response?.let { "HTTP ${it.code} ${it.message}" } ?: "Stream connection failed"
-                trySend(StreamEvent.Error(msg))
+                trySendBlocking(StreamEvent.Error(msg))
                 close()
             }
         }
@@ -234,6 +264,24 @@ class GrokBoxApiClient(
     }
 
     companion object {
+        internal fun parseDirect(data: String, model: String): List<StreamEvent> {
+            if (data.trim() == "[DONE]") return listOf(StreamEvent.Done(model, null))
+            val obj = Json.parseToJsonElement(data).jsonObject
+            if ("error" in obj) return listOf(StreamEvent.Error("GMI could not complete the request."))
+            val choice = obj["choices"]?.jsonArray?.firstOrNull()?.jsonObject ?: return emptyList()
+            val delta = choice["delta"]?.jsonObject
+            return buildList {
+                (delta?.get("reasoning_content") ?: delta?.get("reasoning"))?.jsonPrimitive
+                    ?.contentOrNull?.let { add(StreamEvent.Reasoning(it)) }
+                delta?.get("content")?.jsonPrimitive?.contentOrNull?.let { add(StreamEvent.Delta(it)) }
+                when (choice["finish_reason"]?.jsonPrimitive?.contentOrNull) {
+                    "stop" -> add(StreamEvent.Done(model, null))
+                    "length" -> add(StreamEvent.Error("Reply reached the model limit."))
+                    "content_filter" -> add(StreamEvent.Error("The model stopped this reply."))
+                }
+            }
+        }
+
         fun parseSseEvent(type: String, data: String, json: Json = Json { ignoreUnknownKeys = true }): StreamEvent? {
             val obj: JsonObject = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull() ?: return null
             return when (type) {
@@ -271,10 +319,16 @@ class GrokBoxApiClient(
                     )
                 }
                 "status" -> StreamEvent.Status(obj["message"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                "error" -> StreamEvent.Error(obj["message"]?.jsonPrimitive?.contentOrNull ?: "Unknown error")
+                "error" -> StreamEvent.Error(
+                    message = obj["message"]?.jsonPrimitive?.contentOrNull ?: "Unknown error",
+                    sandboxId = obj["sandbox_id"]?.jsonPrimitive?.contentOrNull,
+                    sandboxStatus = obj["sandbox_status"]?.jsonPrimitive?.contentOrNull
+                        ?: if (obj["sandbox_paused"]?.jsonPrimitive?.contentOrNull == "true") "paused" else null,
+                )
                 "done" -> StreamEvent.Done(
                     model = obj["model"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     sandboxId = obj["sandbox_id"]?.jsonPrimitive?.contentOrNull,
+                    sandboxStatus = obj["sandbox_status"]?.jsonPrimitive?.contentOrNull,
                     sandboxPaused = obj["sandbox_paused"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false,
                 )
                 else -> null

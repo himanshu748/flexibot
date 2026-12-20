@@ -5,7 +5,7 @@ import httpx
 
 from app.config import settings
 from app.models import ChatRequest, RuntimeKeys
-from app.services.agentbox_client import AgentboxService
+from app.services.agentbox_client import AgentboxService, resolve_agentbox_key
 from app.services.composio_client import ComposioService
 from app.services.firecrawl_client import FirecrawlClient
 from app.services.gmi_image_client import GmiImageClient
@@ -209,6 +209,7 @@ class GmiChatOrchestrator:
             except Exception as exc:
                 yield sse_event("status", {"message": f"Composio unavailable: {exc}"})
 
+        agentbox_key = resolve_agentbox_key(keys.agentbox_api_key, gmi_key)
         current_sandbox_id = req.sandbox_id
         sandbox_used_this_turn = False
         inference_error: str | None = None
@@ -266,7 +267,7 @@ class GmiChatOrchestrator:
                 except json.JSONDecodeError:
                     args = {}
 
-                if fn_name == "firecrawl_search":
+                if fn_name == "firecrawl_search" and (req.enable_web_search or req.mode == "deepsearch"):
                     query = str(args.get("query") or latest_user_text)
                     deep = bool(args.get("deep_scrape", False))
                     limit = int(args.get("limit", 5))
@@ -286,7 +287,7 @@ class GmiChatOrchestrator:
                     except Exception as exc:
                         tool_output = json.dumps({"error": str(exc)})
 
-                elif fn_name == "agentbox_run":
+                elif fn_name == "agentbox_run" and req.enable_sandbox:
                     command = str(args.get("command") or "")
                     yield sse_event("tool_start", {"tool": "agentbox_run", "label": f"Running in Agentbox: {command[:60]}"})
                     try:
@@ -294,7 +295,7 @@ class GmiChatOrchestrator:
                             command,
                             sandbox_id=current_sandbox_id,
                             agent_slug=keys.agentbox_agent_slug,
-                            api_key=keys.agentbox_api_key or gmi_key,
+                            api_key=agentbox_key,
                         )
                         current_sandbox_id = exec_res.sandbox_id or current_sandbox_id
                         sandbox_used_this_turn = True
@@ -314,7 +315,7 @@ class GmiChatOrchestrator:
                         tool_output = json.dumps({"urls": img.urls, "status": img.status})
                     except Exception as exc:
                         tool_output = json.dumps({"error": str(exc)})
-                elif fn_name in composio_tool_names or fn_name.startswith("COMPOSIO_"):
+                elif req.enable_composio and fn_name in composio_tool_names:
                     yield sse_event("tool_start", {"tool": fn_name, "label": f"Composio: {fn_name}"})
                     try:
                         c_res = await self.composio.execute_tool(
@@ -352,17 +353,26 @@ class GmiChatOrchestrator:
                     }
                 )
 
-        sandbox_paused = False
-        if sandbox_used_this_turn and req.auto_pause_sandbox and current_sandbox_id:
-            try:
-                await self.agentbox.pause(current_sandbox_id, api_key=keys.agentbox_api_key or gmi_key)
-                sandbox_paused = True
-            except Exception:
-                pass
+        sandbox_info: dict[str, Any] = {}
+        if sandbox_used_this_turn and current_sandbox_id:
+            status = "running"
+            if req.auto_pause_sandbox:
+                try:
+                    result = await self.agentbox.pause(current_sandbox_id, api_key=agentbox_key)
+                    status = result.get("status") or "unknown"
+                except Exception:
+                    status = "unknown"
+            sandbox_info = {
+                "sandbox_id": current_sandbox_id,
+                "sandbox_status": status,
+                "sandbox_paused": status == "paused",
+            }
         if inference_error is not None:
-            yield sse_event("error", {"message": inference_error})
+            yield sse_event("error", {"message": inference_error, **sandbox_info})
             return
-        yield sse_event("done", {"model": model, "sandbox_id": current_sandbox_id, "sandbox_paused": sandbox_paused})
+        yield sse_event("done", {
+            "model": model, "sandbox_id": current_sandbox_id, "sandbox_paused": False, **sandbox_info,
+        })
 
     async def _stream_completion(
         self,
