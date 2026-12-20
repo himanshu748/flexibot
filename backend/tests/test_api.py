@@ -115,6 +115,12 @@ def test_chat_stream_with_tool_calling_firecrawl_and_agentbox(monkeypatch: pytes
     assert "event: delta" in resp.text
     assert "GMI Cloud is live and 42 was printed." in resp.text
     assert "event: done" in resp.text
+    assert json.loads(resp.text.split("event: done\ndata: ")[1]) == {
+        "model": settings.default_think_model,
+        "sandbox_id": "sbx_123",
+        "sandbox_status": "paused",
+        "sandbox_paused": True,
+    }
 
 
 def test_imagine_mode_streams_image() -> None:
@@ -204,8 +210,17 @@ def test_composio_toolkits_and_chat_tool_execution() -> None:
 
 
 
-@pytest.mark.parametrize("auto_pause,pause_fails", [(True, False), (True, True), (False, False)])
-def test_inference_error_after_agentbox(auto_pause: bool, pause_fails: bool) -> None:
+@pytest.mark.parametrize("auto_pause,pause_result,expected_status", [
+    (True, {"status": "paused"}, "paused"),
+    (True, {"status": "pausing"}, "pausing"),
+    (True, RuntimeError("pause failed"), "unknown"),
+    (True, {}, "unknown"),
+    (True, {"status": " "}, "unknown"),
+    (True, {"status": object()}, "unknown"),
+    (False, {"status": "paused"}, "running"),
+], ids=["paused", "pausing", "pause-failed", "missing-status", "blank-status",
+        "invalid-status", "auto-pause-disabled"])
+def test_inference_error_after_agentbox(auto_pause: bool, pause_result: Any, expected_status: str) -> None:
     async def completion(**kwargs: Any) -> AsyncIterator[tuple[str, Any]]:
         if kwargs["messages"][-1]["role"] == "tool":
             raise RuntimeError("upstream unavailable")
@@ -216,7 +231,8 @@ def test_inference_error_after_agentbox(auto_pause: bool, pause_fails: bool) -> 
         }
 
     result = SandboxExecResponse(sandbox_id="sbx_new", status="completed", exit_code=0, stdout="/", stderr="")
-    pause = AsyncMock(return_value={"status": "paused"}, side_effect=RuntimeError("pause failed") if pause_fails else None)
+    pause = (AsyncMock(side_effect=pause_result) if isinstance(pause_result, Exception)
+             else AsyncMock(return_value=pause_result))
     with (
         patch.object(orchestrator, "_stream_completion", new=completion),
         patch.object(orchestrator.agentbox, "execute", new=AsyncMock(return_value=result)),
@@ -232,16 +248,47 @@ def test_inference_error_after_agentbox(auto_pause: bool, pause_fails: bool) -> 
             },
         )
 
-    assert "event: sandbox" in resp.text
-    assert "event: error" in resp.text and "upstream unavailable" in resp.text
-    assert "event: done" not in resp.text
-    data = json.loads(resp.text.split("event: error\ndata: ")[1])
-    assert data["sandbox_id"] == "sbx_new"
-    assert data["sandbox_paused"] is (auto_pause and not pause_fails)
+    assert resp.status_code == 200
+    frames = [frame.splitlines() for frame in resp.text.strip().split("\n\n")]
+    assert [frame[0] for frame in frames] == [
+        "event: tool_start", "event: sandbox", "event: tool_result", "event: error",
+    ]
+    sandbox = json.loads(frames[1][1].removeprefix("data: "))
+    assert sandbox["sandbox_id"] == "sbx_new"
+    assert json.loads(frames[-1][1].removeprefix("data: ")) == {
+        "message": "GMI Cloud inference error: upstream unavailable",
+        "sandbox_id": "sbx_new",
+        "sandbox_status": expected_status,
+        "sandbox_paused": expected_status == "paused",
+    }
     if auto_pause:
         pause.assert_awaited_once_with("sbx_new", api_key="box-key")
     else:
         pause.assert_not_awaited()
+
+
+def test_inference_error_before_using_existing_sandbox_does_not_report_state() -> None:
+    async def completion(**kwargs: Any) -> AsyncIterator[tuple[str, Any]]:
+        raise RuntimeError("upstream unavailable")
+        yield  # Make this an async generator, like the actual completion stream.
+
+    with (
+        patch.object(orchestrator, "_stream_completion", new=completion),
+        patch.object(orchestrator.agentbox, "pause", new=AsyncMock()) as pause,
+    ):
+        resp = client.post(
+            "/v1/chat/stream",
+            headers={"X-GMI-API-Key": "chat-key"},
+            json={
+                "messages": [{"role": "user", "content": "Hello"}],
+                "enable_sandbox": True,
+                "sandbox_id": "sbx_existing",
+            },
+        )
+
+    assert resp.status_code == 200
+    assert resp.text == 'event: error\ndata: {"message": "GMI Cloud inference error: upstream unavailable"}\n\n'
+    pause.assert_not_awaited()
 
 
 @pytest.mark.parametrize("device_key,server_key,expected", [

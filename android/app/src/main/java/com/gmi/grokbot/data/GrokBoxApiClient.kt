@@ -10,6 +10,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -294,9 +295,12 @@ class GrokBoxApiClient(
                 "status" -> StreamEvent.Status(obj["message"]?.jsonPrimitive?.contentOrNull.orEmpty())
                 "error" -> StreamEvent.Error(
                     message = obj["message"]?.jsonPrimitive?.contentOrNull ?: "Unknown error",
-                    sandboxId = obj["sandbox_id"]?.jsonPrimitive?.contentOrNull,
-                    sandboxStatus = obj["sandbox_status"]?.jsonPrimitive?.contentOrNull
-                        ?: if (obj["sandbox_paused"]?.jsonPrimitive?.contentOrNull == "true") "paused" else null,
+                    // Optional metadata must not prevent delivery of the inference error.
+                    sandboxId = (obj["sandbox_id"] as? JsonPrimitive)
+                        ?.takeIf { it.isString }?.contentOrNull,
+                    sandboxStatus = (obj["sandbox_status"] as? JsonPrimitive)
+                        ?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
+                        ?: if ((obj["sandbox_paused"] as? JsonPrimitive)?.contentOrNull == "true") "paused" else null,
                 )
                 "done" -> StreamEvent.Done(
                     model = obj["model"]?.jsonPrimitive?.contentOrNull.orEmpty(),

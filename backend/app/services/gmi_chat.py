@@ -396,11 +396,17 @@ class GmiChatOrchestrator:
         if sandbox_used_this_turn and current_sandbox_id:
             status = "running"
             if req.auto_pause_sandbox:
+                # A pause request may only be accepted (pausing), or may fail after
+                # reaching the service. Report the observed state, never assume paused.
+                status = "unknown"
                 try:
                     result = await self.agentbox.pause(current_sandbox_id, api_key=agentbox_key)
-                    status = result.get("status") or "unknown"
+                    reported_status = result.get("status")
+                    if isinstance(reported_status, str) and reported_status.strip():
+                        status = reported_status.strip()
                 except Exception:
-                    status = "unknown"
+                    # Cleanup is best effort; the original inference error is primary.
+                    pass
             sandbox_info = {
                 "sandbox_id": current_sandbox_id,
                 "sandbox_status": status,

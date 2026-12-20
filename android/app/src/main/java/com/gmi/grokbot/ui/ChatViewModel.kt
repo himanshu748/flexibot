@@ -344,20 +344,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(imageUrls = (it.imageUrls + event.urls).distinct(), activeToolLabel = null)
                     }
                     is StreamEvent.Error -> {
-                        if (!event.sandboxId.isNullOrBlank() && event.sandboxStatus != null) {
-                            updateConversation(conv.id) {
-                                it.copy(sandboxId = event.sandboxId, sandboxStatus = event.sandboxStatus,
-                                    sandboxPaused = event.sandboxStatus == "paused")
-                            }
-                        }
-                        patchAssistant(conv.id, assistantMsg.id) {
-                            it.copy(
-                                content = if (it.content.isBlank()) event.message else "${it.content}\n\nError: ${event.message}",
-                                isStreaming = false,
-                                isError = true,
-                                activeToolLabel = null,
-                            )
-                        }
+                        updateConversation(conv.id) { it.applyStreamError(assistantMsg.id, event) }
                         _uiState.update { it.copy(isStreaming = false) }
                     }
                     is StreamEvent.Done -> {
