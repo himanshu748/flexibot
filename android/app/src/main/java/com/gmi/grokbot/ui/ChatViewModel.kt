@@ -305,6 +305,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 emit(StreamEvent.Error("Could not start the chat. Check your backend address in Settings."))
             }.collect { event ->
                 when (event) {
+                    is StreamEvent.ToolResult -> patchAssistant(conv.id, assistantMsg.id) {
+                        val record = com.gmi.grokbot.data.ToolRecord(event.name, event.summary, event.ok)
+                        it.copy(toolResults = it.toolResults + record, activeToolLabel = null)
+                    }
                     is StreamEvent.ToolStart -> patchAssistant(conv.id, assistantMsg.id) {
                         it.copy(activeToolLabel = event.label)
                     }

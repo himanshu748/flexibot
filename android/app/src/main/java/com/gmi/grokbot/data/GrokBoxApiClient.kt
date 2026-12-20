@@ -31,9 +31,6 @@ private data class WireMessage(
 )
 
 @Serializable
-private data class DirectRequest(val model: String, val messages: List<WireMessage>, val stream: Boolean)
-
-@Serializable
 private data class WireChatRequest(
     val messages: List<WireMessage>,
     val model: String? = null,
@@ -197,7 +194,9 @@ class GrokBoxApiClient(
         enableComposio: Boolean,
         conversationId: String,
         sandboxId: String?,
-    ): Flow<StreamEvent> = callbackFlow {
+    ): Flow<StreamEvent> = if (settings.direct) {
+        httpClient.directChat(settings.sessionKey, modelId.orEmpty(), history, settings.deviceTools)
+    } else callbackFlow {
         val wireMessages = history
             .filter { !it.isError && it.content.isNotBlank() }
             .map { WireMessage(role = it.role, content = it.content) }
@@ -215,29 +214,16 @@ class GrokBoxApiClient(
             sandbox_id = sandboxId,
         )
 
-        val request = if (settings.direct) {
-            if (settings.sessionKey.isBlank() || modelId.isNullOrBlank()) {
-                trySend(StreamEvent.Error("Enter a direct GMI key in Settings to start chatting."))
-                close()
-                return@callbackFlow
-            }
-            val body = json.encodeToString(DirectRequest(modelId, wireMessages, true))
-            Request.Builder()
-                .url("https://api.gmi-serving.com/v1/chat/completions")
-                .header("Authorization", "Bearer ${settings.sessionKey.trim()}")
-                .post(body.toRequestBody(jsonMediaType))
-        } else {
-            Request.Builder()
-                .url("${settings.backendUrl.trimEnd('/')}/v1/chat/stream")
-                .withKeys(settings)
-                .post(json.encodeToString(payload).toRequestBody(jsonMediaType))
-        }.header("Accept", "text/event-stream").build()
+        val request = Request.Builder()
+            .url("${settings.backendUrl.trimEnd('/')}/v1/chat/stream")
+            .withKeys(settings)
+            .post(json.encodeToString(payload).toRequestBody(jsonMediaType))
+            .header("Accept", "text/event-stream").build()
 
         val listener = object : EventSourceListener() {
             override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
                 val events = runCatching {
-                    if (settings.direct) parseDirect(data, modelId.orEmpty())
-                    else listOfNotNull(parseSseEvent(type ?: "message", data, json))
+                    listOfNotNull(parseSseEvent(type ?: "message", data, json))
                 }.getOrElse { listOf(StreamEvent.Error("Invalid streaming response.")) }
                 for (parsed in events) {
                     trySendBlocking(parsed)
@@ -264,27 +250,14 @@ class GrokBoxApiClient(
     }
 
     companion object {
-        internal fun parseDirect(data: String, model: String): List<StreamEvent> {
-            if (data.trim() == "[DONE]") return listOf(StreamEvent.Done(model, null))
-            val obj = Json.parseToJsonElement(data).jsonObject
-            if ("error" in obj) return listOf(StreamEvent.Error("GMI could not complete the request."))
-            val choice = obj["choices"]?.jsonArray?.firstOrNull()?.jsonObject ?: return emptyList()
-            val delta = choice["delta"]?.jsonObject
-            return buildList {
-                (delta?.get("reasoning_content") ?: delta?.get("reasoning"))?.jsonPrimitive
-                    ?.contentOrNull?.let { add(StreamEvent.Reasoning(it)) }
-                delta?.get("content")?.jsonPrimitive?.contentOrNull?.let { add(StreamEvent.Delta(it)) }
-                when (choice["finish_reason"]?.jsonPrimitive?.contentOrNull) {
-                    "stop" -> add(StreamEvent.Done(model, null))
-                    "length" -> add(StreamEvent.Error("Reply reached the model limit."))
-                    "content_filter" -> add(StreamEvent.Error("The model stopped this reply."))
-                }
-            }
-        }
-
         fun parseSseEvent(type: String, data: String, json: Json = Json { ignoreUnknownKeys = true }): StreamEvent? {
             val obj: JsonObject = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull() ?: return null
             return when (type) {
+                "tool_result" -> StreamEvent.ToolResult(
+                    obj["tool"]?.jsonPrimitive?.contentOrNull ?: "tool",
+                    obj["summary"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    obj["ok"]?.jsonPrimitive?.contentOrNull == "true",
+                )
                 "tool_start" -> StreamEvent.ToolStart(
                     tool = obj["tool"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     label = obj["label"]?.jsonPrimitive?.contentOrNull.orEmpty(),

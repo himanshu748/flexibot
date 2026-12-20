@@ -45,6 +45,7 @@ fun SettingsDialog(
     onTestConnection: () -> Unit,
 ) {
     var direct by remember(currentSettings) { mutableStateOf(currentSettings.direct) }
+    var deviceTools by remember(currentSettings) { mutableStateOf(currentSettings.deviceTools) }
     var sessionKey by remember(currentSettings) { mutableStateOf(currentSettings.sessionKey) }
     var backendUrl by remember(currentSettings) { mutableStateOf(currentSettings.backendUrl) }
     var gmiKey by remember(currentSettings) { mutableStateOf(currentSettings.gmiApiKey) }
@@ -69,7 +70,12 @@ fun SettingsDialog(
                     Switch(checked = direct, onCheckedChange = { direct = it })
                 }
                 if (direct) {
-                    Text("Fast and Think connect to GMI Cloud without a server. Requests use your GMI balance. Tools need the backend.", fontSize = 13.sp)
+                    Text("Fast and Think connect to GMI Cloud without a server. Requests use your GMI balance. Web search and connected apps require a backend.", fontSize = 13.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Device tools", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        Switch(checked = deviceTools, onCheckedChange = { deviceTools = it })
+                    }
+                    Text("Math, conversions and world time run on this phone. Results return to GMI for the answer. Each follow-up can use credits.", color = TextSecondary, fontSize = 12.sp)
                     OutlinedTextField(value = sessionKey, onValueChange = { sessionKey = it },
                         label = { Text("GMI key for this session") }, singleLine = true,
                         visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
@@ -191,6 +197,7 @@ fun SettingsDialog(
                     onSave(
                         AppSettings(
                             direct = direct,
+                            deviceTools = deviceTools,
                             sessionKey = if (direct) sessionKey.trim() else "",
                             backendUrl = backendUrl.trim().ifEmpty { "http://10.0.2.2:8000" },
                             gmiApiKey = gmiKey.trim(),

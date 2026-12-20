@@ -2,6 +2,16 @@
 
 Native Android (Kotlin + Jetpack Compose) AI assistant powered by **GMI Cloud Inference**, **GMI Agentbox** cloud sandboxes, **Firecrawl** live web search, and **Composio** app integrations.
 
+![Flexi mascot](android/app/src/main/res/drawable-nodpi/flex_mark.webp)
+
+## Tools in version 0.3.0
+
+Direct GMI chat offers three read-only phone tools. Try “What is 18% of 2450?”, “Convert 12 miles to kilometres” or “What time is it in Tokyo?” The model chooses when to use a tool. A card in the conversation shows each result. Turn off **Device tools** in Settings if your chosen model cannot call functions.
+
+Device calculations run locally, with results sent to GMI for the next inference step. Up to six calls can run across three rounds, followed by an answer without tools. Model requests can incur charges. The clock reads the phone’s time and zone database.
+
+Backend mode supports up to eight model-requested calls across three rounds, followed by a final answer step. The server checks arguments and skips repeated requests within the same turn. DeepSearch also performs an initial search. Deploy the updated backend for these changes and the activity cards. Only enable Agentbox and connected apps when you want the model to take actions, as these tools can run without a separate confirmation.
+
 ## Chat on a phone
 
 Build and install the debug APK below. Open **Settings → Direct GMI chat**, enter a GMI inference key, then save. Try **Fast** for a short reply or **Think** for a longer problem. Chat streams directly to GMI. This mode requires internet access and uses your GMI balance. The session key clears when the app process exits.

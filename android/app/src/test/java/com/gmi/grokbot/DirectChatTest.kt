@@ -35,7 +35,7 @@ class DirectChatTest {
         }.build()
         val events = withTimeout(5000) {
             GrokBoxApiClient(client).streamChat(
-                AppSettings(direct = true, sessionKey = "test-only", agentboxApiKey = "box-only"),
+                AppSettings(direct = true, deviceTools = false, sessionKey = "test-only", agentboxApiKey = "box-only"),
                 listOf(UiMessage(role = "user", content = "hello")), "demo", ChatMode.THINK,
                 true, true, true, true, "conversation", "sandbox"
             ).toList()
@@ -46,6 +46,7 @@ class DirectChatTest {
         assertNull(request.header("X-Agentbox-API-Key"))
         val data = Buffer().also { request.body!!.writeTo(it) }.readUtf8()
         assertFalse(data.contains("sandbox"))
+        assertFalse(data.contains("tools"))
         assertFalse(data.contains("test-only"))
         assertTrue(data.contains("hello"))
         assertEquals(listOf(StreamEvent.Reasoning("step"), StreamEvent.Delta("answer"),

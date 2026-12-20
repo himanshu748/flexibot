@@ -66,6 +66,7 @@ data class UiMessage(
     val content: String = "",
     val reasoning: String = "",
     val sources: List<SearchSource> = emptyList(),
+    val toolResults: List<ToolRecord> = emptyList(),
     val sandboxRuns: List<SandboxRun> = emptyList(),
     val composioRuns: List<ComposioRun> = emptyList(),
     val imageUrls: List<String> = emptyList(),
@@ -88,6 +89,7 @@ data class Conversation(
 @Serializable
 data class AppSettings(
     val direct: Boolean = false,
+    val deviceTools: Boolean = true,
     @kotlinx.serialization.Transient val sessionKey: String = "",
     val backendUrl: String = "http://10.0.2.2:8000",
     val gmiApiKey: String = "",
@@ -108,7 +110,11 @@ data class BackendHealth(
     @SerialName("composio_configured") val composioConfigured: Boolean = false,
 )
 
+@Serializable
+data class ToolRecord(val name: String, val summary: String, val ok: Boolean)
+
 sealed interface StreamEvent {
+    data class ToolResult(val name: String, val summary: String, val ok: Boolean) : StreamEvent
     data class ToolStart(val tool: String, val label: String) : StreamEvent
     data class Sources(val query: String, val items: List<SearchSource>) : StreamEvent
     data class Reasoning(val text: String) : StreamEvent

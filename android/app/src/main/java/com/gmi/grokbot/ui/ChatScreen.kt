@@ -9,7 +9,9 @@ import androidx.compose.runtime.saveable.mapSaver
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import com.gmi.grokbot.R
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import android.net.Uri
@@ -281,6 +283,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Image(painterResource(R.drawable.flex_mark), null, Modifier.size(40.dp).clip(CircleShape))
                     Text("FlexiBot", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                     IconButton(onClick = {
                         viewModel.newConversation()
@@ -521,16 +524,12 @@ private fun EmptyWelcome(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(68.dp).background(
-            Brush.linearGradient(listOf(AccentSearch, AccentThink)), RoundedCornerShape(24.dp)
-        ), contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.AutoAwesome, null, tint = ObsidianBg, modifier = Modifier.size(34.dp))
-        }
+        Image(painterResource(R.drawable.flex_mark), "FlexiBot", Modifier.size(112.dp).clip(CircleShape))
         Spacer(Modifier.height(12.dp))
-        Text("What’s on your mind?", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+        Text("Hi, I’m Flexi!", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
         Spacer(Modifier.height(4.dp))
         Text(
-            "Pick a starting point, then make it yours.",
+            "What shall we figure out today?",
             fontSize = 12.sp,
             color = TextSecondary,
         )
@@ -543,7 +542,7 @@ private fun EmptyWelcome(
             Spacer(Modifier.height(12.dp))
         }
         val starters = if (direct) listOf(
-            Triple("Draft a concise project update from my notes.", ChatMode.FAST, false),
+            Triple("What is 18% of 2,450? Show the total with tax.", ChatMode.FAST, false),
             Triple("Explain vector databases with a Python example.", ChatMode.THINK, false),
             Triple("Help me plan a two-day trip from Lucknow.", ChatMode.FAST, false),
         ) else listOf(
@@ -565,6 +564,16 @@ private fun EmptyWelcome(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Icon(
+                            when (mode) {
+                                ChatMode.FAST -> Icons.Default.Bolt
+                                ChatMode.THINK -> Icons.Default.Psychology
+                                ChatMode.DEEPSEARCH -> Icons.Default.TravelExplore
+                                ChatMode.IMAGINE -> Icons.Default.Image
+                            }, null, tint = if (mode == ChatMode.FAST || mode == ChatMode.DEEPSEARCH) AccentSearch else AccentThink,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
                         Text(
                             text = prompt,
                             color = TextPrimary,
@@ -613,6 +622,10 @@ private fun MessageBubble(msg: UiMessage, edit: (() -> Unit)?) {
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Image(painterResource(R.drawable.flex_mark), null, Modifier.size(30.dp).clip(CircleShape))
+            Text("Flexi", fontSize = 13.sp, color = AccentSearch, fontWeight = FontWeight.SemiBold)
+        }
         if (!msg.activeToolLabel.isNullOrBlank()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -628,6 +641,31 @@ private fun MessageBubble(msg: UiMessage, edit: (() -> Unit)?) {
                     color = AccentSearch,
                 )
                 Text(msg.activeToolLabel, fontSize = 12.sp, color = AccentSearch)
+            }
+        }
+
+        if (msg.toolResults.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(SurfaceDark).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                msg.toolResults.forEach { record ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val title = when (record.name) {
+                            "calculate" -> "Calculator"
+                            "convert_units" -> "Unit converter"
+                            "world_clock" -> "World clock"
+                            "firecrawl_search" -> "Web search"
+                            "agentbox_run" -> "Agentbox"
+                            "generate_image" -> "Image generation"
+                            else -> record.name.replace('_', ' ').take(42)
+                        }
+                        Text(if (record.ok) "✓" else "!", color = if (record.ok) AccentSearch else DangerRed,
+                            fontWeight = FontWeight.Bold)
+                        Column(Modifier.weight(1f)) {
+                            Text(title, color = TextSecondary, fontSize = 12.sp)
+                            Text(record.summary, color = TextPrimary, fontSize = 14.sp)
+                        }
+                    }
+                }
             }
         }
 
