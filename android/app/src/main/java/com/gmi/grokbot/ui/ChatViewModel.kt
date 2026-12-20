@@ -15,6 +15,8 @@ import com.gmi.grokbot.data.ModelOption
 import com.gmi.grokbot.data.StreamEvent
 import com.gmi.grokbot.data.UiMessage
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,6 +50,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val store = LocalStore(application.applicationContext)
     private val api = GrokBoxApiClient()
     private var streamJob: Job? = null
+    private var saveJob: Job? = null
 
     private val initialConv = Conversation()
     private val _uiState = MutableStateFlow(
@@ -62,7 +65,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val savedSettings = store.settingsFlow.first()
             val savedConvs = store.conversationsFlow.first()
-            val list = savedConvs.ifEmpty { listOf(Conversation()) }
+            val list = savedConvs.ifEmpty { listOf(Conversation()) }.map { conv ->
+                conv.copy(messages = conv.messages.map { msg ->
+                    if (msg.isStreaming) msg.copy(isStreaming = false, activeToolLabel = null,
+                        isError = true, content = msg.content.ifBlank { "Reply interrupted" }) else msg
+                })
+            }
             _uiState.update {
                 it.copy(
                     settings = savedSettings,
@@ -144,7 +152,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val res = api.deleteSandbox(settings, sbxId)
             if (res.isSuccess) {
-                updateConversation(conv.id) { it.copy(sandboxId = null, sandboxPaused = false) }
+                updateConversation(conv.id) { it.copy(sandboxId = null, sandboxPaused = false, sandboxStatus = null) }
             }
         }
     }
@@ -165,6 +173,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteConversation(id: String) {
+        if (_uiState.value.conversations.any { it.id == id && it.sandboxId != null }) return
+        if (_uiState.value.activeConversationId == id) stopStreaming()
         _uiState.update { state ->
             val remaining = state.conversations.filterNot { it.id == id }.ifEmpty { listOf(Conversation()) }
             val nextActive = if (state.activeConversationId == id) remaining.first().id else state.activeConversationId
@@ -174,19 +184,33 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveSettings(newSettings: AppSettings) {
+        if (newSettings.direct != _uiState.value.settings.direct) {
+            stopStreaming()
+            newConversation()
+        }
         _uiState.update { it.copy(settings = newSettings) }
         viewModelScope.launch {
-            store.saveSettings(newSettings)
             refreshBackendStatus()
+            store.saveSettings(newSettings)
         }
     }
 
     fun refreshBackendStatus() {
         val currentSettings = _uiState.value.settings
+        if (currentSettings.direct) {
+            _uiState.update { state ->
+                state.copy(models = DEFAULT_MODELS.filter { it.category != "image" },
+                    mode = ChatMode.FAST, selectedModelId = DEFAULT_MODELS.first().id,
+                    checkingHealth = false, health = null, healthError = null,
+                    enableSandbox = false, enableComposio = false, enableWebSearch = false)
+            }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(checkingHealth = true, healthError = null) }
             val healthRes = api.fetchHealth(currentSettings)
             val modelsRes = api.fetchModels(currentSettings)
+            if (_uiState.value.settings != currentSettings) return@launch
             _uiState.update { state ->
                 state.copy(
                     checkingHealth = false,
@@ -194,6 +218,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     healthError = healthRes.exceptionOrNull()?.message,
                     models = modelsRes.getOrNull()?.takeIf { it.isNotEmpty() } ?: state.models,
                 )
+            }
+        }
+    }
+
+    fun refreshSandbox() {
+        val conv = _uiState.value.activeConversation
+        val id = conv.sandboxId ?: return
+        val settings = _uiState.value.settings
+        viewModelScope.launch {
+            val status = api.sandboxStatus(settings, id).getOrDefault("unknown")
+            updateConversation(conv.id) {
+                if (it.sandboxId == id) it.copy(sandboxStatus = status, sandboxPaused = status == "paused") else it
             }
         }
     }
@@ -208,8 +244,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 api.pauseSandbox(settings, sbxId)
             }
-            if (res.isSuccess) {
-                updateConversation(conv.id) { it.copy(sandboxPaused = !conv.sandboxPaused) }
+            val status = when {
+                res.isFailure -> "unknown"
+                conv.sandboxPaused -> "resuming"
+                else -> "pausing"
+            }
+            updateConversation(conv.id) {
+                if (it.sandboxId == sbxId) it.copy(sandboxStatus = status, sandboxPaused = false) else it
             }
         }
     }
@@ -260,8 +301,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 enableComposio = state.enableComposio,
                 conversationId = conv.id,
                 sandboxId = conv.sandboxId,
-            ).collect { event ->
+            ).catch {
+                emit(StreamEvent.Error("Could not start the chat. Check your backend address in Settings."))
+            }.collect { event ->
                 when (event) {
+                    is StreamEvent.ToolResult -> patchAssistant(conv.id, assistantMsg.id) {
+                        val record = com.gmi.grokbot.data.ToolRecord(event.name, event.summary, event.ok)
+                        it.copy(toolResults = it.toolResults + record, activeToolLabel = null)
+                    }
                     is StreamEvent.ToolStart -> patchAssistant(conv.id, assistantMsg.id) {
                         it.copy(activeToolLabel = event.label)
                     }
@@ -284,9 +331,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         patchAssistant(conv.id, assistantMsg.id) {
                             it.copy(sandboxRuns = it.sandboxRuns + event.run, activeToolLabel = null)
                         }
-                        if (event.run.sandboxId.isNotBlank()) {
+                        if (event.run.sandboxId.isNotBlank() && event.run.status != "error") {
                             updateConversation(conv.id) {
-                                it.copy(sandboxId = event.run.sandboxId, sandboxPaused = false)
+                                it.copy(sandboxId = event.run.sandboxId, sandboxPaused = false, sandboxStatus = "running")
                             }
                         }
                     }
@@ -297,14 +344,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(imageUrls = (it.imageUrls + event.urls).distinct(), activeToolLabel = null)
                     }
                     is StreamEvent.Error -> {
-                        patchAssistant(conv.id, assistantMsg.id) {
-                            it.copy(
-                                content = if (it.content.isBlank()) event.message else "${it.content}\n\nError: ${event.message}",
-                                isStreaming = false,
-                                isError = true,
-                                activeToolLabel = null,
-                            )
-                        }
+                        updateConversation(conv.id) { it.applyStreamError(assistantMsg.id, event) }
                         _uiState.update { it.copy(isStreaming = false) }
                     }
                     is StreamEvent.Done -> {
@@ -315,7 +355,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             updateConversation(conv.id) {
                                 it.copy(
                                     sandboxId = event.sandboxId,
-                                    sandboxPaused = if (event.sandboxPaused) true else it.sandboxPaused,
+                                    sandboxStatus = event.sandboxStatus ?: if (event.sandboxPaused) "paused" else it.sandboxStatus,
+                                    sandboxPaused = event.sandboxStatus?.let { status -> status == "paused" }
+                                        ?: (event.sandboxPaused || it.sandboxPaused),
                                 )
                             }
                         }
@@ -343,6 +385,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun persistConversations(list: List<Conversation>) {
-        viewModelScope.launch { store.saveConversations(list) }
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
+            if (list.any { it.messages.lastOrNull()?.isStreaming == true }) delay(350)
+            store.saveConversations(list)
+        }
     }
 }

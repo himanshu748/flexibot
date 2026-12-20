@@ -44,6 +44,9 @@ fun SettingsDialog(
     onSave: (AppSettings) -> Unit,
     onTestConnection: () -> Unit,
 ) {
+    var direct by remember(currentSettings) { mutableStateOf(currentSettings.direct) }
+    var deviceTools by remember(currentSettings) { mutableStateOf(currentSettings.deviceTools) }
+    var sessionKey by remember(currentSettings) { mutableStateOf(currentSettings.sessionKey) }
     var backendUrl by remember(currentSettings) { mutableStateOf(currentSettings.backendUrl) }
     var gmiKey by remember(currentSettings) { mutableStateOf(currentSettings.gmiApiKey) }
     var agentboxKey by remember(currentSettings) { mutableStateOf(currentSettings.agentboxApiKey) }
@@ -62,6 +65,22 @@ fun SettingsDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Direct GMI chat", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    Switch(checked = direct, onCheckedChange = { direct = it })
+                }
+                if (direct) {
+                    Text("Fast and Think connect to GMI Cloud without a server. Requests use your GMI balance. Web search and connected apps require a backend.", fontSize = 13.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Device tools", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        Switch(checked = deviceTools, onCheckedChange = { deviceTools = it })
+                    }
+                    Text("Math, conversions and world time run on this phone. Results return to GMI for the answer. Each follow-up can use credits.", color = TextSecondary, fontSize = 12.sp)
+                    OutlinedTextField(value = sessionKey, onValueChange = { sessionKey = it },
+                        label = { Text("GMI key for this session") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                    Text("This key stays in memory and clears when the app process closes. Changing connection starts a new chat.", color = TextSecondary, fontSize = 12.sp)
+                } else {
                 val statusText = when {
                     checkingHealth -> "Checking backend..."
                     health != null -> buildString {
@@ -163,16 +182,23 @@ fun SettingsDialog(
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onTestConnection) {
-                        Text("Check Health")
+                        Text("Check saved connection")
                     }
+                }
                 }
             }
         },
         confirmButton = {
             Button(
+                enabled = if (direct) sessionKey.isNotBlank() else backendUrl.trim().let {
+                    it.startsWith("https://") || it.startsWith("http://")
+                },
                 onClick = {
                     onSave(
                         AppSettings(
+                            direct = direct,
+                            deviceTools = deviceTools,
+                            sessionKey = if (direct) sessionKey.trim() else "",
                             backendUrl = backendUrl.trim().ifEmpty { "http://10.0.2.2:8000" },
                             gmiApiKey = gmiKey.trim(),
                             agentboxApiKey = agentboxKey.trim(),

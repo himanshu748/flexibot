@@ -66,6 +66,7 @@ data class UiMessage(
     val content: String = "",
     val reasoning: String = "",
     val sources: List<SearchSource> = emptyList(),
+    val toolResults: List<ToolRecord> = emptyList(),
     val sandboxRuns: List<SandboxRun> = emptyList(),
     val composioRuns: List<ComposioRun> = emptyList(),
     val imageUrls: List<String> = emptyList(),
@@ -81,11 +82,15 @@ data class Conversation(
     val messages: List<UiMessage> = emptyList(),
     val sandboxId: String? = null,
     val sandboxPaused: Boolean = false,
+    val sandboxStatus: String? = null,
     val updatedAt: Long = System.currentTimeMillis(),
 )
 
 @Serializable
 data class AppSettings(
+    val direct: Boolean = false,
+    val deviceTools: Boolean = true,
+    @kotlinx.serialization.Transient val sessionKey: String = "",
     val backendUrl: String = "http://10.0.2.2:8000",
     val gmiApiKey: String = "",
     val agentboxApiKey: String = "",
@@ -105,7 +110,11 @@ data class BackendHealth(
     @SerialName("composio_configured") val composioConfigured: Boolean = false,
 )
 
+@Serializable
+data class ToolRecord(val name: String, val summary: String, val ok: Boolean)
+
 sealed interface StreamEvent {
+    data class ToolResult(val name: String, val summary: String, val ok: Boolean) : StreamEvent
     data class ToolStart(val tool: String, val label: String) : StreamEvent
     data class Sources(val query: String, val items: List<SearchSource>) : StreamEvent
     data class Reasoning(val text: String) : StreamEvent
@@ -114,8 +123,8 @@ sealed interface StreamEvent {
     data class Composio(val run: ComposioRun) : StreamEvent
     data class Image(val urls: List<String>, val model: String, val prompt: String) : StreamEvent
     data class Status(val message: String) : StreamEvent
-    data class Error(val message: String) : StreamEvent
-    data class Done(val model: String, val sandboxId: String?, val sandboxPaused: Boolean = false) : StreamEvent
+    data class Error(val message: String, val sandboxId: String? = null, val sandboxStatus: String? = null) : StreamEvent
+    data class Done(val model: String, val sandboxId: String?, val sandboxPaused: Boolean = false, val sandboxStatus: String? = null) : StreamEvent
 }
 
 val DEFAULT_MODELS: List<ModelOption> = listOf(
@@ -127,3 +136,9 @@ val DEFAULT_MODELS: List<ModelOption> = listOf(
     ModelOption("zai-org/GLM-5-FP8", "GLM-5", "Z.ai", "balanced", true, true),
     ModelOption("gpt-image-2-generate", "GPT Image 2", "OpenAI", "image", false, false),
 )
+
+fun Conversation.matches(query: String): Boolean {
+    val term = query.trim()
+    return term.isEmpty() || title.contains(term, ignoreCase = true) ||
+        messages.any { it.content.contains(term, ignoreCase = true) }
+}

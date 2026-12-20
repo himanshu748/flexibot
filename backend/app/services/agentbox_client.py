@@ -5,6 +5,14 @@ from app.config import settings
 from app.models import SandboxExecResponse
 
 
+def resolve_agentbox_key(agentbox_key: str | None, inference_key: str | None) -> str:
+    """Prefer dedicated Agentbox keys, then fall back to inference credentials."""
+    for key in (agentbox_key, settings.gmi_agentbox_api_key, inference_key, settings.gmi_api_key):
+        if key and key.strip():
+            return key.strip()
+    return ""
+
+
 class AgentboxConfigError(RuntimeError):
     pass
 
@@ -88,13 +96,18 @@ class AgentboxService:
             stderr=str(data.get("stderr") or ""),
         )
 
+    async def status(self, sandbox_id: str, *, api_key: str | None = None) -> dict[str, str]:
+        client = self._build_client(api_key)
+        sandbox = await asyncio.to_thread(client.sandboxes.get, sandbox_id)
+        return {"sandbox_id": sandbox_id, "status": sandbox.status or "unknown"}
+
     async def pause(self, sandbox_id: str, *, api_key: str | None = None) -> dict[str, Any]:
         return await asyncio.to_thread(self._pause_sync, sandbox_id, api_key)
 
     def _pause_sync(self, sandbox_id: str, api_key: str | None) -> dict[str, Any]:
         client = self._build_client(api_key)
         res = client.sandboxes.pause(sandbox_id)
-        return {"sandbox_id": sandbox_id, "status": str(getattr(res, "status", "paused"))}
+        return {"sandbox_id": sandbox_id, "status": str(getattr(res, "state", None) or getattr(res, "status", None) or "pausing")}
 
     async def resume(self, sandbox_id: str, *, api_key: str | None = None) -> dict[str, Any]:
         return await asyncio.to_thread(self._resume_sync, sandbox_id, api_key)
@@ -102,7 +115,7 @@ class AgentboxService:
     def _resume_sync(self, sandbox_id: str, api_key: str | None) -> dict[str, Any]:
         client = self._build_client(api_key)
         res = client.sandboxes.resume(sandbox_id)
-        return {"sandbox_id": sandbox_id, "status": str(getattr(res, "status", "resuming"))}
+        return {"sandbox_id": sandbox_id, "status": str(getattr(res, "state", None) or getattr(res, "status", None) or "resuming")}
 
     async def delete(self, sandbox_id: str, *, api_key: str | None = None) -> dict[str, Any]:
         return await asyncio.to_thread(self._delete_sync, sandbox_id, api_key)
@@ -117,7 +130,8 @@ class AgentboxService:
 
     def _list_sync(self, api_key: str | None) -> list[dict[str, Any]]:
         client = self._build_client(api_key)
-        items = client.sandboxes.list()
+        page = client.sandboxes.list()
+        items = getattr(page, "items", page)
         out: list[dict[str, Any]] = []
         for sbx in items or []:
             out.append(

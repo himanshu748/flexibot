@@ -18,7 +18,7 @@ from app.models import (
     SearchRequest,
     SearchResponse,
 )
-from app.services.agentbox_client import AgentboxConfigError, AgentboxService
+from app.services.agentbox_client import AgentboxConfigError, AgentboxService, resolve_agentbox_key
 from app.services.composio_client import ComposioConfigError, ComposioService
 from app.services.firecrawl_client import FirecrawlClient
 from app.services.gmi_chat import GmiChatOrchestrator
@@ -156,12 +156,28 @@ async def sandbox_exec(
             sandbox_id=req.sandbox_id,
             agent_slug=req.agent_slug or x_agentbox_agent_slug,
             timeout_seconds=req.timeout_seconds,
-            api_key=x_agentbox_api_key or x_gmi_api_key,
+            api_key=resolve_agentbox_key(x_agentbox_api_key, x_gmi_api_key),
         )
     except AgentboxConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Agentbox execution failed: {exc}") from exc
+
+
+@app.get("/v1/sandbox/{sandbox_id}/status")
+async def sandbox_status(
+    sandbox_id: str,
+    x_agentbox_api_key: str | None = Header(default=None),
+    x_gmi_api_key: str | None = Header(default=None),
+) -> dict[str, str]:
+    try:
+        return await agentbox_service.status(
+            sandbox_id, api_key=resolve_agentbox_key(x_agentbox_api_key, x_gmi_api_key)
+        )
+    except AgentboxConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Agentbox status unavailable") from exc
 
 
 @app.post("/v1/sandbox/{sandbox_id}/pause")
@@ -171,7 +187,7 @@ async def sandbox_pause(
     x_gmi_api_key: str | None = Header(default=None),
 ) -> dict[str, object]:
     try:
-        return await agentbox_service.pause(sandbox_id, api_key=x_agentbox_api_key or x_gmi_api_key)
+        return await agentbox_service.pause(sandbox_id, api_key=resolve_agentbox_key(x_agentbox_api_key, x_gmi_api_key))
     except AgentboxConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -185,7 +201,7 @@ async def sandbox_resume(
     x_gmi_api_key: str | None = Header(default=None),
 ) -> dict[str, object]:
     try:
-        return await agentbox_service.resume(sandbox_id, api_key=x_agentbox_api_key or x_gmi_api_key)
+        return await agentbox_service.resume(sandbox_id, api_key=resolve_agentbox_key(x_agentbox_api_key, x_gmi_api_key))
     except AgentboxConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -198,7 +214,7 @@ async def sandbox_list(
     x_gmi_api_key: str | None = Header(default=None),
 ) -> list[dict[str, object]]:
     try:
-        return await agentbox_service.list_sandboxes(api_key=x_agentbox_api_key or x_gmi_api_key)
+        return await agentbox_service.list_sandboxes(api_key=resolve_agentbox_key(x_agentbox_api_key, x_gmi_api_key))
     except AgentboxConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -212,7 +228,7 @@ async def sandbox_delete(
     x_gmi_api_key: str | None = Header(default=None),
 ) -> dict[str, object]:
     try:
-        return await agentbox_service.delete(sandbox_id, api_key=x_agentbox_api_key or x_gmi_api_key)
+        return await agentbox_service.delete(sandbox_id, api_key=resolve_agentbox_key(x_agentbox_api_key, x_gmi_api_key))
     except AgentboxConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:

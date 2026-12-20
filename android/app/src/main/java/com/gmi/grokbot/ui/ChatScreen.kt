@@ -1,6 +1,19 @@
 package com.gmi.grokbot.ui
 
 import android.content.Intent
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.runtime.saveable.mapSaver
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import com.gmi.grokbot.R
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -97,6 +110,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.gmi.grokbot.data.ChatMode
+import com.gmi.grokbot.data.matches
 import com.gmi.grokbot.data.ComposioRun
 import com.gmi.grokbot.data.ComposioToolkitStatus
 import com.gmi.grokbot.data.SandboxRun
@@ -123,7 +137,16 @@ fun ChatScreen(viewModel: ChatViewModel) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    var input by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var pendingDelete by remember { mutableStateOf<String?>(null) }
+    val drafts = rememberSaveable(saver = mapSaver(
+        save = { map: SnapshotStateMap<String, String> -> map.toMap() },
+        restore = { saved -> mutableStateMapOf<String, String>().apply {
+            saved.forEach { (key, value) -> put(key, value as String) }
+        } }
+    )) { mutableStateMapOf<String, String>() }
+    val chatId = state.activeConversation.id
+    val input = drafts[chatId].orEmpty()
     var showSettings by remember { mutableStateOf(false) }
     var showAppsDialog by remember { mutableStateOf(false) }
     var showSandboxDialog by remember { mutableStateOf(false) }
@@ -131,12 +154,46 @@ fun ChatScreen(viewModel: ChatViewModel) {
     val context = LocalContext.current
 
     val activeConv = state.activeConversation
-    val selectedModel = state.models.firstOrNull { it.id == state.selectedModelId } ?: state.models.first()
+    val selectedModel = state.models.firstOrNull { it.id == state.selectedModelId } ?: state.models.firstOrNull() ?: com.gmi.grokbot.data.DEFAULT_MODELS.first()
 
-    LaunchedEffect(activeConv.messages.size, activeConv.messages.lastOrNull()?.content?.length) {
-        if (activeConv.messages.isNotEmpty()) {
-            listState.animateScrollToItem(activeConv.messages.lastIndex)
+    var follow by remember(chatId) { mutableStateOf(true) }
+    LaunchedEffect(chatId) {
+        snapshotFlow { listState.isScrollInProgress }.distinctUntilChanged().collect { moving ->
+            if (moving) follow = false
+            else if (!listState.canScrollForward) follow = true
         }
+    }
+    LaunchedEffect(chatId, activeConv.messages.size) {
+        if (activeConv.messages.isNotEmpty()) {
+            listState.scrollToItem(activeConv.messages.lastIndex, Int.MAX_VALUE / 4)
+            follow = true
+        }
+    }
+    LaunchedEffect(activeConv.messages.lastOrNull(), follow) {
+        if (follow && state.isStreaming && activeConv.messages.isNotEmpty() && !listState.isScrollInProgress) {
+            listState.scrollToItem(activeConv.messages.lastIndex, Int.MAX_VALUE / 4)
+        }
+    }
+    pendingDelete?.let { id ->
+        val hasVM = state.conversations.any { it.id == id && it.sandboxId != null }
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(if (hasVM) "VM still attached" else "Delete this chat?") },
+            text = { Text(if (hasVM) "Open this chat and stop its VM before deleting the history."
+                else "This removes the messages and draft from this device.") },
+            confirmButton = { TextButton(onClick = {
+                if (hasVM) {
+                    viewModel.selectConversation(id)
+                    scope.launch { drawerState.close() }
+                    showSandboxDialog = true
+                } else {
+                    drafts.remove(id)
+                    viewModel.deleteConversation(id)
+                }
+                pendingDelete = null
+            }) { Text(if (hasVM) "VM controls" else "Delete") } },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel") } },
+        )
     }
 
     if (showSettings) {
@@ -168,14 +225,16 @@ fun ChatScreen(viewModel: ChatViewModel) {
     }
 
     if (showSandboxDialog && !activeConv.sandboxId.isNullOrBlank()) {
+        LaunchedEffect(activeConv.sandboxId) { viewModel.refreshSandbox() }
         AlertDialog(
             onDismissRequest = { showSandboxDialog = false },
             title = { Text("Agentbox VM Control", fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { viewModel.refreshSandbox() }) { Text("Refresh VM status") }
                     Text("Sandbox ID: ${activeConv.sandboxId}", fontSize = 12.sp, color = TextSecondary)
                     Text(
-                        text = if (activeConv.sandboxPaused) "Status: Paused (compute stopped)" else "Status: Running (billing active)",
+                        text = "Last reported status: ${activeConv.sandboxStatus ?: "unknown"}",
                         fontSize = 13.sp,
                         color = if (activeConv.sandboxPaused) AccentSandbox else AccentImagine,
                     )
@@ -224,6 +283,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Image(painterResource(R.drawable.flex_mark), null, Modifier.size(40.dp).clip(CircleShape))
                     Text("FlexiBot", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                     IconButton(onClick = {
                         viewModel.newConversation()
@@ -232,12 +292,22 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         Icon(Icons.Default.Add, contentDescription = "New Chat", tint = TextPrimary)
                     }
                 }
-                HorizontalDivider(color = BorderSubtle)
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    singleLine = true, shape = RoundedCornerShape(18.dp),
+                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                    placeholder = { Text("Search chats and messages") },
+                )
+                val results = remember(query, state.conversations) {
+                    state.conversations.filter { it.matches(query) }
+                }
+                if (results.isEmpty()) Text("No matching chats", Modifier.padding(20.dp), color = TextSecondary)
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(vertical = 8.dp),
                 ) {
-                    items(state.conversations, key = { it.id }) { conv ->
+                    items(results, key = { it.id }) { conv ->
                         NavigationDrawerItem(
                             label = {
                                 Text(
@@ -253,7 +323,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             },
                             badge = {
                                 IconButton(
-                                    onClick = { viewModel.deleteConversation(conv.id) },
+                                    onClick = { pendingDelete = conv.id },
                                     modifier = Modifier.size(28.dp),
                                 ) {
                                     Icon(
@@ -337,7 +407,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 onClick = { showSandboxDialog = true },
                                 label = {
                                     Text(
-                                        text = if (activeConv.sandboxPaused) "VM Paused" else "Stop VM",
+                                        text = if (activeConv.sandboxPaused) "Paused" else "VM",
                                         fontSize = 11.sp,
                                     )
                                 },
@@ -359,7 +429,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 ),
                             )
                         }
-                        IconButton(onClick = {
+                        if (!state.settings.direct) IconButton(onClick = {
                             viewModel.refreshComposioToolkits()
                             showAppsDialog = true
                         }) {
@@ -373,8 +443,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
             },
             bottomBar = {
                 ComposerBar(
+                    direct = state.settings.direct,
                     input = input,
-                    onInputChange = { input = it },
+                    onInputChange = { drafts[chatId] = it },
                     mode = state.mode,
                     onSelectMode = { viewModel.setMode(it) },
                     enableWebSearch = state.enableWebSearch,
@@ -385,9 +456,11 @@ fun ChatScreen(viewModel: ChatViewModel) {
                     onToggleComposio = { viewModel.toggleComposio() },
                     isStreaming = state.isStreaming,
                     onSend = {
-                        val toSend = input
-                        input = ""
-                        viewModel.sendMessage(toSend)
+                        if (state.settings.direct && state.settings.sessionKey.isBlank()) showSettings = true
+                        else if (input.isNotBlank() && !state.isStreaming) {
+                            drafts.remove(chatId)
+                            viewModel.sendMessage(input)
+                        }
                     },
                     onStop = { viewModel.stopStreaming() },
                 )
@@ -395,27 +468,43 @@ fun ChatScreen(viewModel: ChatViewModel) {
         ) { innerPadding ->
             if (activeConv.messages.isEmpty()) {
                 EmptyWelcome(
+                    direct = state.settings.direct,
+                    setup = if (state.settings.direct) state.settings.sessionKey.isBlank()
+                        else state.healthError != null || (state.health?.gmiConfigured == false && state.settings.gmiApiKey.isBlank()),
+                    openSettings = { showSettings = true },
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding),
                     onPickPrompt = { prompt, mode, sandbox ->
                         viewModel.setMode(mode)
                         if (sandbox && !state.enableSandbox) viewModel.toggleSandbox()
-                        viewModel.sendMessage(prompt)
+                        drafts[chatId] = prompt
                     },
                 )
             } else {
+                Box(Modifier.fillMaxSize().padding(innerPadding)) {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     items(activeConv.messages, key = { it.id }) { msg ->
-                        MessageBubble(msg)
+                        val canEdit = msg == activeConv.messages.lastOrNull() && !state.isStreaming && input.isBlank()
+                        MessageBubble(msg, if (canEdit) ({
+                            drafts[chatId] = activeConv.messages.lastOrNull { it.role == "user" }?.content.orEmpty()
+                        }) else null)
                     }
+                }
+                if (!follow && listState.canScrollForward) {
+                    FilledTonalIconButton(
+                        onClick = { scope.launch {
+                            listState.scrollToItem(activeConv.messages.lastIndex, Int.MAX_VALUE / 4)
+                            follow = true
+                        } },
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp),
+                    ) { Icon(Icons.Default.KeyboardArrowDown, "Jump to latest") }
+                }
                 }
             }
         }
@@ -424,35 +513,43 @@ fun ChatScreen(viewModel: ChatViewModel) {
 
 @Composable
 private fun EmptyWelcome(
+    direct: Boolean,
+    setup: Boolean,
+    openSettings: () -> Unit,
     modifier: Modifier = Modifier,
     onPickPrompt: (String, ChatMode, Boolean) -> Unit,
 ) {
     Column(
-        modifier = modifier.padding(horizontal = 24.dp),
+        modifier = modifier.verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            Icons.Default.AutoAwesome,
-            contentDescription = null,
-            tint = TextPrimary,
-            modifier = Modifier.size(40.dp),
-        )
+        Image(painterResource(R.drawable.flex_mark), "FlexiBot", Modifier.size(112.dp).clip(CircleShape))
         Spacer(Modifier.height(12.dp))
-        Text("FlexiBot", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+        Text("Hi, I’m Flexi!", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
         Spacer(Modifier.height(4.dp))
         Text(
-            "GMI Cloud Models • Firecrawl Web Search • Agentbox Sandboxes",
+            "What shall we figure out today?",
             fontSize = 12.sp,
             color = TextSecondary,
         )
         Spacer(Modifier.height(24.dp))
 
-        val starters = listOf(
+        if (setup) {
+            OutlinedButton(onClick = openSettings) {
+                Text(if (direct) "Enter session key" else "Connect GMI or configure server")
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        val starters = if (direct) listOf(
+            Triple("What is 18% of 2,450? Show the total with tax.", ChatMode.FAST, false),
+            Triple("Explain vector databases with a Python example.", ChatMode.THINK, false),
+            Triple("Help me plan a two-day trip from Lucknow.", ChatMode.FAST, false),
+        ) else listOf(
             Triple("What happened in AI news today?", ChatMode.FAST, false),
-            Triple("DeepSearch GMI Cloud H200 vs H100 inference pricing", ChatMode.DEEPSEARCH, false),
-            Triple("Write and run a Python script in Agentbox to compute the first 25 primes", ChatMode.THINK, true),
-            Triple("A minimalist obsidian robot holding a glowing blue orb, studio lighting", ChatMode.IMAGINE, false),
+            Triple("Compare two approaches to building a RAG pipeline with sources.", ChatMode.DEEPSEARCH, false),
+            Triple("Run Python in Agentbox to plot a random walk.", ChatMode.THINK, true),
+            Triple("Design a neon night market in old Lucknow.", ChatMode.IMAGINE, false),
         )
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             starters.forEach { (prompt, mode, sandbox) ->
@@ -467,6 +564,16 @@ private fun EmptyWelcome(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Icon(
+                            when (mode) {
+                                ChatMode.FAST -> Icons.Default.Bolt
+                                ChatMode.THINK -> Icons.Default.Psychology
+                                ChatMode.DEEPSEARCH -> Icons.Default.TravelExplore
+                                ChatMode.IMAGINE -> Icons.Default.Image
+                            }, null, tint = if (mode == ChatMode.FAST || mode == ChatMode.DEEPSEARCH) AccentSearch else AccentThink,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
                         Text(
                             text = prompt,
                             color = TextPrimary,
@@ -490,7 +597,7 @@ private fun EmptyWelcome(
 }
 
 @Composable
-private fun MessageBubble(msg: UiMessage) {
+private fun MessageBubble(msg: UiMessage, edit: (() -> Unit)?) {
     val isUser = msg.role == "user"
     if (isUser) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -515,6 +622,10 @@ private fun MessageBubble(msg: UiMessage) {
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Image(painterResource(R.drawable.flex_mark), null, Modifier.size(30.dp).clip(CircleShape))
+            Text("Flexi", fontSize = 13.sp, color = AccentSearch, fontWeight = FontWeight.SemiBold)
+        }
         if (!msg.activeToolLabel.isNullOrBlank()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -530,6 +641,31 @@ private fun MessageBubble(msg: UiMessage) {
                     color = AccentSearch,
                 )
                 Text(msg.activeToolLabel, fontSize = 12.sp, color = AccentSearch)
+            }
+        }
+
+        if (msg.toolResults.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(SurfaceDark).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                msg.toolResults.forEach { record ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val title = when (record.name) {
+                            "calculate" -> "Calculator"
+                            "convert_units" -> "Unit converter"
+                            "world_clock" -> "World clock"
+                            "firecrawl_search" -> "Web search"
+                            "agentbox_run" -> "Agentbox"
+                            "generate_image" -> "Image generation"
+                            else -> record.name.replace('_', ' ').take(42)
+                        }
+                        Text(if (record.ok) "✓" else "!", color = if (record.ok) AccentSearch else DangerRed,
+                            fontWeight = FontWeight.Bold)
+                        Column(Modifier.weight(1f)) {
+                            Text(title, color = TextSecondary, fontSize = 12.sp)
+                            Text(record.summary, color = TextPrimary, fontSize = 14.sp)
+                        }
+                    }
+                }
             }
         }
 
@@ -563,12 +699,7 @@ private fun MessageBubble(msg: UiMessage) {
         }
 
         if (msg.content.isNotBlank()) {
-            Text(
-                text = msg.content,
-                color = if (msg.isError) DangerRed else TextPrimary,
-                fontSize = 15.sp,
-                lineHeight = 22.sp,
-            )
+            ReplyBody(msg.content, msg.isStreaming, msg.isError, edit)
         } else if (msg.isStreaming && msg.activeToolLabel.isNullOrBlank()) {
             CircularProgressIndicator(
                 modifier = Modifier.size(18.dp),
@@ -785,6 +916,7 @@ private fun ComposioAppsDialog(
 
 @Composable
 private fun ComposerBar(
+    direct: Boolean,
     input: String,
     onInputChange: (String) -> Unit,
     mode: ChatMode,
@@ -828,6 +960,7 @@ private fun ComposerBar(
                     accent = AccentThink,
                     onClick = { onSelectMode(ChatMode.THINK) },
                 )
+                if (!direct) {
                 ModeChip(
                     selected = mode == ChatMode.DEEPSEARCH,
                     label = "DeepSearch",
@@ -863,6 +996,7 @@ private fun ComposerBar(
                     accent = AccentThink,
                     onClick = onToggleComposio,
                 )
+                } else { Text("Direct GMI", Modifier.align(Alignment.CenterVertically).padding(8.dp), color = AccentSearch, fontSize = 12.sp) }
             }
 
             Spacer(Modifier.height(6.dp))
@@ -875,6 +1009,9 @@ private fun ComposerBar(
                 OutlinedTextField(
                     value = input,
                     onValueChange = onInputChange,
+                    trailingIcon = { DictateButton { words ->
+                        onInputChange(listOf(input.trimEnd(), words).filter { it.isNotBlank() }.joinToString(" "))
+                    } },
                     placeholder = {
                         Text(
                             text = when (mode) {
@@ -900,11 +1037,12 @@ private fun ComposerBar(
                 )
 
                 IconButton(
+                    enabled = isStreaming || input.isNotBlank(),
                     onClick = { if (isStreaming) onStop() else onSend() },
                     modifier = Modifier
                         .size(46.dp)
                         .clip(CircleShape)
-                        .background(if (isStreaming) DangerRed else TextPrimary),
+                        .background(if (isStreaming) DangerRed else if (input.isBlank()) BorderSubtle else AccentSearch),
                 ) {
                     Icon(
                         imageVector = if (isStreaming) Icons.Default.Stop else Icons.AutoMirrored.Filled.Send,
